@@ -473,5 +473,31 @@
   "capabilities-checking": "Checking…",
   "capabilities-unavailable": "Couldn't check capabilities",
   "capabilities-text-only": "Text only",
-  "capabilities-text-only-hint": "screenshots go through your vision model"
+  "capabilities-text-only-hint": "screenshots go through your vision model",
+
+  "import-from-vscode": "Import from VS Code",
+  "import-from-vscode-description": "Each action runs on its own, so you can bring over only what you want.",
+  "import-extensions-title": "Extensions",
+  "import-extensions-description": "Install the extensions from your VS Code profile through Open VSX.",
+  "import-extensions-action": "Import extensions",
+  "import-keybindings-title": "Keyboard shortcuts",
+  "import-keybindings-description": "Copy your keybindings.json shortcuts into the editor keymap.",
+  "import-keybindings-action": "Import shortcuts",
+  "import-settings-title": "Settings",
+  "import-settings-description": "Apply the values from your VS Code settings.json.",
+  "import-settings-action": "Import settings",
+  "importing": "Importing…",
+  "import-failed": "Failed: {{message}}",
+  "import-no-vscode": "No VS Code installation was found.",
+  "import-cancelled-prefix": "Cancelled. ",
+  "import-skipped": "{{count}} skipped",
+  "import-extensions-result": "{{installed}} installed, {{already}} already present",
+  "import-unavailable-result": "{{count}} not on Open VSX",
+  "import-keybindings-result": "{{applied}} of {{total}} shortcuts imported",
+  "import-settings-result": "{{applied}} of {{total}} settings applied",
+  "import-host-unavailable": "Importing from VS Code is available in the editor.",
+
+  "local-data": "Local data",
+  "local-data-description": "Chats, memory, and project files are stored on this machine. Open any folder to check for yourself.",
+  "local-data-opened": "Opened {{folder}}"
 }

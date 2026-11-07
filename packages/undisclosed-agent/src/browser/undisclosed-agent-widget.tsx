@@ -14,11 +14,17 @@ import {
 } from '@theia/core/lib/browser';
 import { inject as injectCore } from '@theia/core/shared/inversify';
 import { ThemeService } from '@theia/core/lib/browser/theming';
+import { CommandRegistry } from '@theia/core/lib/common';
 import URI from '@theia/core/lib/common/uri';
 import { Endpoint } from '@theia/core/lib/browser/endpoint';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { EditorManager } from '@theia/editor/lib/browser';
+import {
+  LocalDataFolder,
+  LocalDataFolderId,
+  LocalDataService,
+} from './undisclosed-local-data';
 
 /** What the embed wants to know about the file open in the editor. */
 interface ActiveEditorInfo {
@@ -35,6 +41,25 @@ export interface UndisclosedSelectionReference {
 }
 
 export type GovernanceMode = 'ask' | 'auto';
+
+type VscodeImportKind = 'extensions' | 'keybindings' | 'settings';
+
+interface VscodeImportOutcome {
+  kind: VscodeImportKind;
+  found: boolean;
+  cancelled: boolean;
+  total: number;
+  applied: number;
+  skipped: number;
+  unavailable: string[];
+  error?: string;
+}
+
+const VSCODE_IMPORT_COMMANDS: Record<VscodeImportKind, string> = {
+  extensions: 'undisclosed.import.vscode.extensions',
+  keybindings: 'undisclosed.import.vscode.keybindings',
+  settings: 'undisclosed.import.vscode.settings',
+};
 
 /** Imperative handle the bundle returns; the title-bar toolbar drives it. */
 export interface AgentPanelHandle {
@@ -95,6 +120,9 @@ type MountFn = (
       onThemeChanged?(
         cb: (theme: { id?: string; type: 'light' | 'dark'; label?: string }) => void
       ): () => void;
+      importFromVSCode?(kind: VscodeImportKind): Promise<VscodeImportOutcome>;
+      getLocalDataFolders?(): Promise<LocalDataFolder[]>;
+      openLocalDataFolder?(id: LocalDataFolderId): void | Promise<void>;
     };
   }
 ) => AgentPanelHandle;
@@ -199,6 +227,9 @@ export class UndisclosedAgentWidget extends BaseWidget {
   @inject(WorkspaceService)
   protected readonly workspaceService!: WorkspaceService;
 
+  @inject(CommandRegistry)
+  protected readonly commands!: CommandRegistry;
+
   @inject(OpenerService)
   protected readonly openerService!: OpenerService;
 
@@ -207,6 +238,9 @@ export class UndisclosedAgentWidget extends BaseWidget {
 
   @inject(EditorManager)
   protected readonly editorManager!: EditorManager;
+
+  @inject(LocalDataService)
+  protected readonly localData!: LocalDataService;
 
   /** Theia's theme service: the panel renders on Theia's surfaces, so its
    *  literal type governs logo inversion (dark mark on dark surface). */
@@ -417,6 +451,42 @@ export class UndisclosedAgentWidget extends BaseWidget {
     }
   }
 
+  /** Run one import action in the editor and hand the counts back to the panel. */
+  protected async importFromVSCode(
+    kind: VscodeImportKind
+  ): Promise<VscodeImportOutcome> {
+    try {
+      const outcome = await this.commands.executeCommand<VscodeImportOutcome>(
+        VSCODE_IMPORT_COMMANDS[kind],
+        { notify: false }
+      );
+      if (outcome) {
+        return outcome;
+      }
+    } catch (err) {
+      return {
+        kind,
+        found: true,
+        cancelled: false,
+        total: 0,
+        applied: 0,
+        skipped: 0,
+        unavailable: [],
+        error: (err as Error).message,
+      };
+    }
+    return {
+      kind,
+      found: true,
+      cancelled: false,
+      total: 0,
+      applied: 0,
+      skipped: 0,
+      unavailable: [],
+      error: 'The import action returned no result.',
+    };
+  }
+
   @postConstruct()
   protected init(): void {
     this.id = UndisclosedAgentWidget.ID;
@@ -531,6 +601,9 @@ export class UndisclosedAgentWidget extends BaseWidget {
             );
             return () => sub.dispose();
           },
+          importFromVSCode: (kind) => this.importFromVSCode(kind),
+          getLocalDataFolders: () => this.localData.folders(),
+          openLocalDataFolder: (id) => this.localData.open(id),
         },
       });
       if (this.pendingComposerText !== undefined) {

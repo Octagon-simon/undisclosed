@@ -30,6 +30,11 @@ import { UndisclosedTitleBarContribution } from './undisclosed-title-bar-contrib
 import { WebviewEnvironment } from '@theia/plugin-ext/lib/main/browser/webview/webview-environment';
 import { UndisclosedWebviewEnvironment } from './undisclosed-webview-environment';
 import { JsxCommentContribution } from './jsx-comment-contribution';
+import { AboutDialog } from '@theia/core/lib/browser/about-dialog';
+import { UndisclosedAboutDialog } from './undisclosed-about-dialog';
+import { LocalDataService } from './undisclosed-local-data';
+//bundled styles for the Help > About dialog
+import '../../style/undisclosed-about.css';
 
 /**
  * Frontend DI module (referenced by `theiaExtensions` in package.json). Binds
@@ -43,6 +48,11 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
   // rebinding the impl makes both left+right handlers use our subclass (which
   // only alters the RIGHT side).
   rebind(SidePanelHandler).to(UndisclosedSidePanelHandler);
+
+  // Help > About: same command and dialog, with a brand header and links that
+  // open the memory / chats / workspace folders on disk.
+  bind(LocalDataService).toSelf().inSingletonScope();
+  rebind(AboutDialog).to(UndisclosedAboutDialog).inSingletonScope();
 
   // Phase 4: make every terminal a PersistentTerminalWidget so scrollback
   // survives a reload (VS Code "session restored"). @theia/terminal binds

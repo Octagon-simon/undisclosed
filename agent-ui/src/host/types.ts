@@ -29,6 +29,40 @@ export interface ActiveEditorInfo {
   selection?: { startLine: number; endLine: number } | null;
 }
 
+/** The three independent actions the settings panel can trigger. */
+export type VscodeImportKind = 'extensions' | 'keybindings' | 'settings';
+
+/** What an import action reports back to the settings panel. */
+export interface VscodeImportOutcome {
+  kind: VscodeImportKind;
+  found: boolean;
+  cancelled: boolean;
+  total: number;
+  applied: number;
+  skipped: number;
+  unavailable: string[];
+  error?: string;
+}
+
+/** Where the agent keeps data on this machine, for the Settings screen. */
+export type LocalDataFolderId =
+  | 'memory'
+  | 'chats'
+  | 'workspace'
+  | 'skills'
+  | 'logs'
+  | 'root';
+
+export interface LocalDataFolder {
+  id: LocalDataFolderId;
+  label: string;
+  description: string;
+  /** Absolute path on disk. */
+  path: string;
+  /** Same path with the home directory collapsed to `~`. */
+  displayPath: string;
+}
+
 /** What the host's ACTIVE color theme looks like to the panel. */
 export interface HostThemeInfo {
   /** The theme's own id (Theia: 'dark', 'light', 'hc-black', 'hc-light', ...). */
@@ -99,4 +133,18 @@ export interface AppHost {
    * `SKILL.md` in an editor tab instead. Optional: without it the chip is inert.
    */
   openSkillFolder?(name: string): void | Promise<void>;
+  /**
+   * Run one VS Code import action (extensions / shortcuts / settings) in the
+   * host editor. Each kind is independent so the settings panel can offer them
+   * as separate actions. Optional: hosts without a VS Code importer omit it.
+   */
+  importFromVSCode?(kind: VscodeImportKind): Promise<VscodeImportOutcome>;
+  /**
+   * Where the agent's local data lives (memory, chats, workspace, skills, logs)
+   * so the Settings screen can list the real paths. Optional: hosts without a
+   * local data root omit it and the section stays hidden.
+   */
+  getLocalDataFolders?(): Promise<LocalDataFolder[]>;
+  /** Open one of those folders in the OS file manager. Optional. */
+  openLocalDataFolder?(id: LocalDataFolderId): void | Promise<void>;
 }

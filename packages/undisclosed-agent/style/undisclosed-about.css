@@ -1,0 +1,148 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright (c) 2026 Simon Ugorji */
+
+/* ==========================================================================
+   Help > About: brand header + local data folder links
+   ========================================================================== */
+
+.theia-aboutDialog {
+  width: min(520px, calc(100vw - 48px));
+  white-space: normal;
+}
+
+.theia-aboutDialog .undisclosed-about-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--theia-widget-border, rgba(128, 128, 128, 0.28));
+}
+
+.theia-aboutDialog .undisclosed-about-mark {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--theia-button-foreground, #ffffff);
+  background: var(--theia-button-background, #0e639c);
+}
+
+.theia-aboutDialog .undisclosed-about-hero-text {
+  min-width: 0;
+}
+
+.theia-aboutDialog .undisclosed-about-app {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--theia-editorWidget-foreground, var(--theia-foreground));
+}
+
+.theia-aboutDialog .undisclosed-about-tagline {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--theia-descriptionForeground, rgba(128, 128, 128, 0.95));
+}
+
+.theia-aboutDialog h3 {
+  margin: 14px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--theia-editorWidget-foreground, var(--theia-foreground));
+}
+
+.theia-aboutDialog .undisclosed-about-note {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--theia-descriptionForeground, rgba(128, 128, 128, 0.95));
+}
+
+.theia-aboutDialog .undisclosed-about-paths {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.theia-aboutDialog .undisclosed-about-paths li {
+  display: block;
+}
+
+.theia-aboutDialog .undisclosed-about-row {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  text-align: left;
+  font-family: inherit;
+  color: inherit;
+  border: 1px solid var(--theia-widget-border, rgba(128, 128, 128, 0.24));
+  border-radius: 6px;
+  background: var(--theia-input-background, rgba(128, 128, 128, 0.06));
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.theia-aboutDialog .undisclosed-about-row:hover {
+  border-color: var(--theia-focusBorder, rgba(128, 128, 128, 0.5));
+  background: var(--theia-list-hoverBackground, rgba(128, 128, 128, 0.12));
+}
+
+.theia-aboutDialog .undisclosed-about-row:focus-visible {
+  outline: 1px solid var(--theia-focusBorder, rgba(128, 128, 128, 0.5));
+  outline-offset: 1px;
+}
+
+.theia-aboutDialog .undisclosed-about-path {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.theia-aboutDialog .undisclosed-about-path-label {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--theia-editorWidget-foreground, var(--theia-foreground));
+}
+
+.theia-aboutDialog .undisclosed-about-path-value {
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--theia-descriptionForeground, rgba(128, 128, 128, 0.95));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theia-aboutDialog .undisclosed-about-action {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--theia-textLink-foreground, #3794ff);
+}
+
+/* The stock extension list has a fixed 200px scroll area; keep it below ours
+   and out of the way when it is long. */
+.theia-aboutDialog ul.theia-aboutExtensions {
+  height: 120px;
+  margin-top: 6px;
+}

@@ -14,14 +14,27 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
 
 /**
- * Compact, panel-native settings for the embedded agent. v1 = language only (the
- * one desktop setting that matters in the editor-first embed — the rest are
- * desktop shell concerns). Reuses the app's existing i18n `switchLanguage`, which
- * changes the language AND persists it to authStore. Extensible: add future
- * panel-relevant preferences here.
+ * Compact, panel-native settings for the embedded agent. Language plus the
+ * three independent VS Code import actions (extensions, shortcuts, settings),
+ * each routed through the host so the editor does the actual work.
  */
 
+import {
+  useHost,
+  type LocalDataFolder,
+  type LocalDataFolderId,
+  type VscodeImportKind,
+  type VscodeImportOutcome,
+} from '@/host';
 import { LocaleEnum, switchLanguage } from '@/i18n';
+import {
+  FolderOpen,
+  Keyboard,
+  Loader2,
+  Package,
+  SlidersHorizontal,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const LANGUAGES: { value: LocaleEnum; label: string }[] = [
@@ -38,17 +51,188 @@ const LANGUAGES: { value: LocaleEnum; label: string }[] = [
   { value: LocaleEnum.Arabic, label: 'العربية' },
 ];
 
+const IMPORT_ACTIONS: {
+  kind: VscodeImportKind;
+  titleKey: string;
+  title: string;
+  descriptionKey: string;
+  description: string;
+  actionKey: string;
+  action: string;
+  icon: typeof Package;
+}[] = [
+  {
+    kind: 'extensions',
+    titleKey: 'setting.import-extensions-title',
+    title: 'Extensions',
+    descriptionKey: 'setting.import-extensions-description',
+    description:
+      'Install the extensions from your VS Code profile through Open VSX.',
+    actionKey: 'setting.import-extensions-action',
+    action: 'Import extensions',
+    icon: Package,
+  },
+  {
+    kind: 'keybindings',
+    titleKey: 'setting.import-keybindings-title',
+    title: 'Keyboard shortcuts',
+    descriptionKey: 'setting.import-keybindings-description',
+    description:
+      'Copy your keybindings.json shortcuts into the editor keymap.',
+    actionKey: 'setting.import-keybindings-action',
+    action: 'Import shortcuts',
+    icon: Keyboard,
+  },
+  {
+    kind: 'settings',
+    titleKey: 'setting.import-settings-title',
+    title: 'Settings',
+    descriptionKey: 'setting.import-settings-description',
+    description: 'Apply the values from your VS Code settings.json.',
+    actionKey: 'setting.import-settings-action',
+    action: 'Import settings',
+    icon: SlidersHorizontal,
+  },
+];
+
 export default function AgentSettings() {
   const { t, i18n } = useTranslation();
+  const host = useHost();
   const current = i18n.language;
+  const [busy, setBusy] = useState<VscodeImportKind | null>(null);
+  const [results, setResults] = useState<
+    Partial<Record<VscodeImportKind, VscodeImportOutcome>>
+  >({});
+  const [folders, setFolders] = useState<LocalDataFolder[]>([]);
+  const [openedFolder, setOpenedFolder] = useState<LocalDataFolderId | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (!host?.getLocalDataFolders) {
+      return;
+    }
+    let cancelled = false;
+    void host
+      .getLocalDataFolders()
+      .then((list) => {
+        if (!cancelled) {
+          setFolders(list);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [host]);
+
+  const openFolder = async (id: LocalDataFolderId) => {
+    if (!host?.openLocalDataFolder) {
+      return;
+    }
+    setOpenedFolder(id);
+    try {
+      await host.openLocalDataFolder(id);
+    } finally {
+      setOpenedFolder(null);
+    }
+  };
+
+  const describeResult = (outcome: VscodeImportOutcome): string => {
+    if (outcome.error) {
+      return t('setting.import-failed', {
+        defaultValue: 'Failed: {{message}}',
+        message: outcome.error,
+      });
+    }
+    if (!outcome.found) {
+      return t('setting.import-no-vscode', {
+        defaultValue: 'No VS Code installation was found.',
+      });
+    }
+    const prefix = outcome.cancelled
+      ? t('setting.import-cancelled-prefix', { defaultValue: 'Cancelled. ' })
+      : '';
+    const skipped = outcome.skipped
+      ? ', ' +
+        t('setting.import-skipped', {
+          defaultValue: '{{count}} skipped',
+          count: outcome.skipped,
+        })
+      : '';
+    switch (outcome.kind) {
+      case 'extensions': {
+        const base = t('setting.import-extensions-result', {
+          defaultValue: '{{installed}} installed, {{already}} already present',
+          installed: outcome.applied,
+          already: outcome.skipped,
+        });
+        const unavailable = outcome.unavailable.length
+          ? ', ' +
+            t('setting.import-unavailable-result', {
+              defaultValue: '{{count}} not on Open VSX',
+              count: outcome.unavailable.length,
+            })
+          : '';
+        return `${prefix}${base}${unavailable}.`;
+      }
+      case 'keybindings':
+        return (
+          prefix +
+          t('setting.import-keybindings-result', {
+            defaultValue: '{{applied}} of {{total}} shortcuts imported',
+            applied: outcome.applied,
+            total: outcome.total,
+          }) +
+          `${skipped}.`
+        );
+      case 'settings':
+        return (
+          prefix +
+          t('setting.import-settings-result', {
+            defaultValue: '{{applied}} of {{total}} settings applied',
+            applied: outcome.applied,
+            total: outcome.total,
+          }) +
+          `${skipped}.`
+        );
+    }
+  };
+
+  const runImport = async (kind: VscodeImportKind) => {
+    if (!host?.importFromVSCode || busy) {
+      return;
+    }
+    setBusy(kind);
+    try {
+      const outcome = await host.importFromVSCode(kind);
+      setResults((prev) => ({ ...prev, [kind]: outcome }));
+    } catch (err) {
+      setResults((prev) => ({
+        ...prev,
+        [kind]: {
+          kind,
+          found: true,
+          cancelled: false,
+          total: 0,
+          applied: 0,
+          skipped: 0,
+          unavailable: [],
+          error: (err as Error).message,
+        },
+      }));
+    } finally {
+      setBusy(null);
+    }
+  };
 
   return (
-    <div className="flex flex-col gap-4 px-3 py-2">
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto px-3 py-2">
       <div className="text-body-sm font-semibold text-ds-text-neutral-default-default">
         {t('setting.settings', { defaultValue: 'Settings' })}
       </div>
 
-      <label className="flex flex-col gap-1">
+      <label className="mt-3 flex flex-col gap-1">
         <span className="text-label-xs text-ds-text-neutral-subtle-default">
           {t('setting.language', { defaultValue: 'Language' })}
         </span>
@@ -69,6 +253,145 @@ export default function AgentSettings() {
           })}
         </span>
       </label>
+
+      <div className="my-4 border-t border-solid border-ds-border-neutral-subtle-default" />
+
+      <div className="text-label-sm font-semibold text-ds-text-neutral-default-default">
+        {t('setting.import-from-vscode', {
+          defaultValue: 'Import from VS Code',
+        })}
+      </div>
+      <div className="mt-0.5 text-label-xs leading-relaxed text-ds-text-neutral-subtle-default">
+        {t('setting.import-from-vscode-description', {
+          defaultValue:
+            'Each action runs on its own, so you can bring over only what you want.',
+        })}
+      </div>
+
+      {host?.importFromVSCode ? (
+        <div className="mt-3 flex flex-col gap-2" aria-live="polite">
+          {IMPORT_ACTIONS.map(
+            ({
+              kind,
+              titleKey,
+              title,
+              descriptionKey,
+              description,
+              actionKey,
+              action,
+              icon: Icon,
+            }) => {
+              const outcome = results[kind];
+              const running = busy === kind;
+              return (
+                <div
+                  key={kind}
+                  className="rounded-xl border border-solid border-ds-border-neutral-default-default bg-ds-bg-neutral-muted-default px-3 py-3"
+                >
+                  <div className="flex items-start gap-2">
+                    <Icon
+                      size={15}
+                      aria-hidden
+                      className="mt-0.5 shrink-0 text-ds-icon-neutral-subtle-default"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-label-sm font-medium text-ds-text-neutral-default-default">
+                        {t(titleKey, { defaultValue: title })}
+                      </div>
+                      <div className="mt-0.5 text-label-xs leading-relaxed text-ds-text-neutral-subtle-default">
+                        {t(descriptionKey, { defaultValue: description })}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void runImport(kind)}
+                    disabled={busy !== null}
+                    aria-busy={running}
+                    className="mt-2.5 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-md border border-solid border-ds-border-neutral-strong-default bg-ds-bg-neutral-default-default px-3 text-label-sm font-semibold text-ds-text-neutral-default-default transition-colors hover:bg-ds-bg-neutral-default-hover disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {running && (
+                      <Loader2 size={13} className="animate-spin" aria-hidden />
+                    )}
+                    {running
+                      ? t('setting.importing', { defaultValue: 'Importing…' })
+                      : t(actionKey, { defaultValue: action })}
+                  </button>
+                  {outcome && (
+                    <div
+                      className={`mt-1.5 text-label-xs leading-relaxed ${
+                        outcome.error
+                          ? 'text-ds-text-error-default-default'
+                          : outcome.cancelled
+                            ? 'text-ds-text-warning-strong-default'
+                            : 'text-ds-text-neutral-subtle-default'
+                      }`}
+                    >
+                      {describeResult(outcome)}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+          )}
+        </div>
+      ) : (
+        <div className="mt-3 rounded-xl border border-solid border-ds-border-neutral-default-default bg-ds-bg-neutral-muted-default px-3 py-3 text-label-xs text-ds-text-neutral-subtle-default">
+          {t('setting.import-host-unavailable', {
+            defaultValue: 'Importing from VS Code is available in the editor.',
+          })}
+        </div>
+      )}
+
+      {folders.length > 0 && host?.openLocalDataFolder && (
+        <>
+          <div className="my-4 border-t border-solid border-ds-border-neutral-subtle-default" />
+
+          <div className="text-label-sm font-semibold text-ds-text-neutral-default-default">
+            {t('setting.local-data', { defaultValue: 'Local data' })}
+          </div>
+          <div className="mt-0.5 text-label-xs leading-relaxed text-ds-text-neutral-subtle-default">
+            {t('setting.local-data-description', {
+              defaultValue:
+                'Chats, memory, and project files are stored on this machine. Open any folder to check for yourself.',
+            })}
+          </div>
+
+          <div className="mt-2 flex flex-col gap-2">
+            {folders.map((folder) => (
+              <button
+                key={folder.id}
+                type="button"
+                onClick={() => void openFolder(folder.id)}
+                title={folder.path}
+                className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-solid border-ds-border-neutral-default-default bg-ds-bg-neutral-muted-default px-2.5 py-2 text-left transition-colors hover:bg-ds-bg-neutral-default-hover"
+              >
+                <span className="min-w-0">
+                  <span className="block text-label-sm font-medium text-ds-text-neutral-default-default">
+                    {folder.label}
+                  </span>
+                  <span className="block truncate font-mono text-label-xs text-ds-text-neutral-subtle-default">
+                    {folder.displayPath}
+                  </span>
+                </span>
+                <FolderOpen
+                  size={14}
+                  aria-hidden
+                  className="shrink-0 text-ds-icon-neutral-subtle-default"
+                />
+                {openedFolder === folder.id && (
+                  <span className="sr-only">
+                    {t('setting.local-data-opened', {
+                      defaultValue: 'Opened {{folder}}',
+                      folder: folder.label,
+                    })}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }

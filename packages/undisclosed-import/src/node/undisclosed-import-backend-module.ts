@@ -7,7 +7,7 @@ import express from '@theia/core/shared/express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { VSCODE_IMPORT_ROUTE, VscodeImportData } from '../common/protocol';
+import { VSCODE_IMPORT_ROUTE, VscodeImportData, VscodeKeybinding } from '../common/protocol';
 
 // VS Code stores per-user config under a product-named dir. We probe the common
 // variants in preference order (stable first).
@@ -109,23 +109,66 @@ function readExtensions(variant: string): string[] {
   }
 }
 
+function readKeybindings(userDir: string): VscodeKeybinding[] {
+  const p = path.join(userDir, 'keybindings.json');
+  try {
+    const parsed = parseJsonc(fs.readFileSync(p, 'utf8')) as unknown;
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    const out: VscodeKeybinding[] = [];
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+      const e = entry as Record<string, unknown>;
+      if (typeof e.key !== 'string' || typeof e.command !== 'string') {
+        continue;
+      }
+      out.push({
+        key: e.key,
+        command: e.command,
+        when: typeof e.when === 'string' ? e.when : undefined,
+        args: e.args,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** Newest mtime among the config files we know how to import. */
+function latestConfigMtime(userDir: string): number {
+  let latest = 0;
+  for (const name of ['settings.json', 'keybindings.json']) {
+    try {
+      latest = Math.max(latest, fs.statSync(path.join(userDir, name)).mtimeMs);
+    } catch {
+      /* file absent */
+    }
+  }
+  return latest;
+}
+
 function detectVscode(): VscodeImportData {
   const candidates = userDirCandidates().filter((c) => {
     try {
-      return fs.existsSync(path.join(c.dir, 'settings.json'));
+      return (
+        fs.existsSync(path.join(c.dir, 'settings.json')) ||
+        fs.existsSync(path.join(c.dir, 'keybindings.json'))
+      );
     } catch {
       return false;
     }
   });
   if (candidates.length === 0) {
-    return { found: false, settings: {}, extensions: [] };
+    return { found: false, settings: {}, extensions: [], keybindings: [] };
   }
-  // Prefer the most recently used settings.json.
-  candidates.sort((a, b) => {
-    const at = fs.statSync(path.join(a.dir, 'settings.json')).mtimeMs;
-    const bt = fs.statSync(path.join(b.dir, 'settings.json')).mtimeMs;
-    return bt - at;
-  });
+  // Prefer the most recently used config.
+  candidates.sort(
+    (a, b) => latestConfigMtime(b.dir) - latestConfigMtime(a.dir)
+  );
   const chosen = candidates[0];
   return {
     found: true,
@@ -133,6 +176,7 @@ function detectVscode(): VscodeImportData {
     userDir: chosen.dir,
     settings: readSettings(chosen.dir),
     extensions: readExtensions(chosen.variant),
+    keybindings: readKeybindings(chosen.dir),
   };
 }
 
@@ -151,7 +195,7 @@ export default new ContainerModule((bind) => {
           } catch (err) {
             // eslint-disable-next-line no-console
             console.warn('[undisclosed-import] detect failed:', err);
-            res.json({ found: false, settings: {}, extensions: [] });
+            res.json({ found: false, settings: {}, extensions: [], keybindings: [] });
           }
         });
       },

@@ -193,3 +193,4 @@
   outline: none;
   border-color: var(--theia-focusBorder, var(--theia-foreground, rgba(255, 255, 255, 0.45)));
 }
+

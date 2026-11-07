@@ -130,5 +130,7 @@ dist/*.skill
 # editor auto-backups. Keep those out of the deployable tree.
 site/**/*.bak
 apps/desktop/dist-signed/
+apps/desktop/dist-rebuild/
 .scratch-theia-submission/
 .agent-tmp/
+knowledge-graph.json

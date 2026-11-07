@@ -2,7 +2,7 @@
   "name": "undisclosed-import",
   "version": "0.0.1",
   "private": true,
-  "description": "Import settings and extensions from a local VS Code install into Undisclosed (settings via PreferenceService, extensions from Open VSX).",
+  "description": "Import settings, extensions and keyboard shortcuts from a local VS Code install into Undisclosed.",
   "license": "Apache-2.0",
   "theiaExtensions": [
     {
@@ -12,6 +12,7 @@
   ],
   "dependencies": {
     "@theia/core": "1.76.0",
+    "@theia/keymaps": "1.76.0",
     "@theia/vsx-registry": "1.76.0"
   },
   "devDependencies": {
