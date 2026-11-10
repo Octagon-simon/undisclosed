@@ -19,6 +19,10 @@ The project began as two decoupled halves: the **agent capability** is from
 are our own. Both are fused here into a single editor-first product - the "Antigravity"
 model.
 
+**Undisclosed is a listed [Eclipse Theia adopter](https://theia-ide.org/).** The Eclipse
+Foundation's adopter registry carries it under `ecd.theia` alongside SAP, Ericsson, Arm
+and Red Hat, so the editor underneath is a project the Foundation tracks, not a private fork.
+
 ---
 
 ## Demo
