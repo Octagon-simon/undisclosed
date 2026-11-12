@@ -322,6 +322,8 @@ def browser_agent(
                 "browser_console_exec",
                 "browser_console_view",
                 "browser_switch_tab",
+                "browser_close_tab",
+                "browser_get_tab_info",
                 "browser_enter",
                 "browser_visit_page",
                 "browser_scroll",

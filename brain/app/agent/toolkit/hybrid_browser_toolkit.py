@@ -17,7 +17,9 @@ import asyncio
 import json
 import logging
 import os
+import time
 import uuid
+import weakref
 from typing import Any
 from urllib.parse import urlparse
 
@@ -56,6 +58,11 @@ _browser_bringup_locks_guard = asyncio.Lock()
 _global_tab_registry: dict[str, str] = {}
 _global_tab_registry_lock = asyncio.Lock()
 
+# session_id -> (wrapper ref, last activity). No record, a collected wrapper or
+# an idle timestamp means the owner is gone and its tabs are orphans.
+_DEFAULT_TAB_ORPHAN_IDLE_SECONDS = 1800.0
+_session_liveness: dict[str, tuple[weakref.ReferenceType[Any], float]] = {}
+
 
 def _timeout_value_to_seconds(value: Any, *, fallback_seconds: float) -> float:
     if value is None:
@@ -77,6 +84,31 @@ def _env_timeout_seconds(name: str, fallback_seconds: float) -> float:
     return _timeout_value_to_seconds(
         env(name, ""), fallback_seconds=fallback_seconds
     )
+
+
+def _tab_orphan_idle_seconds() -> float:
+    # Not using _env_timeout_seconds: it reads values above 300 as milliseconds.
+    raw = env("BROWSER_TAB_ORPHAN_IDLE_SECONDS", "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return _DEFAULT_TAB_ORPHAN_IDLE_SECONDS
+    return value if value > 0 else _DEFAULT_TAB_ORPHAN_IDLE_SECONDS
+
+
+def _mark_session_active(session_id: str, wrapper: Any) -> None:
+    _session_liveness[session_id] = (weakref.ref(wrapper), time.monotonic())
+
+
+def _session_is_live(session_id: str) -> bool:
+    record = _session_liveness.get(session_id)
+    if record is None:
+        return False
+    wrapper_ref, last_active = record
+    if wrapper_ref() is None:
+        return False
+    # Pooled wrappers outlive their chat, so silence decides liveness, not GC.
+    return time.monotonic() - last_active <= _tab_orphan_idle_seconds()
 
 
 def _endpoint_lock_key(cdp_url: str | None) -> str:
@@ -130,6 +162,7 @@ class WebSocketBrowserWrapper(BaseWebSocketBrowserWrapper):
         # Track tabs opened by this session for isolation
         self._session_tab_ids: set = set()
         self._wrapper_session_id: str = str(uuid.uuid4())
+        _mark_session_active(self._wrapper_session_id, self)
         self._eigent_interim_shared_browser_primed = False
 
     def _fail_all_pending(self, exc: Exception) -> None:
@@ -300,6 +333,7 @@ class WebSocketBrowserWrapper(BaseWebSocketBrowserWrapper):
         self, command: str, params: dict[str, Any]
     ) -> dict[str, Any]:
         """Send a command to the WebSocket server with enhanced error handling."""
+        _mark_session_active(self._wrapper_session_id, self)
         try:
             # First ensure we have a valid connection
             if self.websocket is None:
@@ -401,63 +435,80 @@ class WebSocketBrowserWrapper(BaseWebSocketBrowserWrapper):
         )
 
     async def get_tab_info(self) -> list[dict[str, Any]]:
-        """Override get_tab_info to track and filter tabs for session isolation.
+        """Return this session's tabs plus orphans left by sessions that died.
 
-        Automatically tracks the current tab (is_current=true) as belonging to
-        this session, then filters to only return tabs owned by this session.
-        Uses global registry to ensure each tab belongs to only one session.
+        The current tab is adopted automatically. Tabs owned by a live session
+        stay hidden, while tabs whose owner is gone (brain restart, dropped
+        connection, idle past BROWSER_TAB_ORPHAN_IDLE_SECONDS) are returned with
+        ``orphaned: True`` so the agent can close them with browser_close_tab.
         """
         global _global_tab_registry, _global_tab_registry_lock
 
         all_tabs = await super().get_tab_info()
         session_id = self._wrapper_session_id  # Stable UUID for this wrapper
 
-        # Auto-track: add current tab to this session's tracked tabs (with global lock)
         current_tab = next((t for t in all_tabs if t.get("is_current")), None)
         if current_tab:
             # The real URL after redirects, unlike the one passed to visit_page.
             self._remember_tab_url(current_tab.get("url"))
-        if current_tab and current_tab.get("tab_id"):
-            tab_id = current_tab["tab_id"]
-            async with _global_tab_registry_lock:
-                # Only track if not already owned by another session
+
+        async with _global_tab_registry_lock:
+            if current_tab and current_tab.get("tab_id"):
+                tab_id = current_tab["tab_id"]
+                # Only adopt the current tab if no other session owns it yet.
                 if tab_id not in _global_tab_registry:
                     _global_tab_registry[tab_id] = session_id
-                    self._session_tab_ids.add(tab_id)
                     logger.info(
                         f"[Session Tab Tracking] Auto-tracked current tab: {tab_id}, session {session_id} now has tabs: {self._session_tab_ids}"
                     )
-                elif _global_tab_registry[tab_id] == session_id:
-                    # Already owned by this session, ensure local tracking
+                if _global_tab_registry.get(tab_id) == session_id:
                     self._session_tab_ids.add(tab_id)
 
-        # Filter: only return tabs belonging to this session
-        filtered_tabs = [
-            tab
-            for tab in all_tabs
-            if tab.get("tab_id") in self._session_tab_ids
-        ]
+            live_tab_ids = {
+                tab.get("tab_id") for tab in all_tabs if tab.get("tab_id")
+            }
+            # Tabs closed outside this session must not linger in the registry.
+            for stale_id in [
+                tab_id
+                for tab_id in _global_tab_registry
+                if tab_id not in live_tab_ids
+            ]:
+                del _global_tab_registry[stale_id]
+
+            visible_tabs: list[dict[str, Any]] = []
+            orphaned_count = 0
+            for tab in all_tabs:
+                tab_id = tab.get("tab_id")
+                if tab_id in self._session_tab_ids:
+                    visible_tabs.append(tab)
+                    continue
+                owner_session = _global_tab_registry.get(tab_id) if tab_id else None
+                if owner_session and _session_is_live(owner_session):
+                    continue
+                if not tab_id:
+                    visible_tabs.append(tab)
+                    continue
+                orphaned_count += 1
+                visible_tabs.append({**tab, "orphaned": True})
+
         logger.info(
-            f"[Session Tab Filtering] Session {session_id}: Returning {len(filtered_tabs)}/{len(all_tabs)} tabs, tracked: {self._session_tab_ids}"
+            f"[Session Tab Filtering] Session {session_id}: Returning {len(visible_tabs)}/{len(all_tabs)} tabs ({orphaned_count} orphaned), tracked: {self._session_tab_ids}"
         )
 
-        return filtered_tabs
+        return visible_tabs
 
     async def close_tab(self, tab_id: str) -> dict[str, Any]:
-        """Override close_tab to update tracking."""
+        """Close a tab and drop its ownership record, whoever owned it."""
         global _global_tab_registry, _global_tab_registry_lock
 
         result = await super().close_tab(tab_id)
 
-        # Remove from tracking if it was ours
-        if tab_id in self._session_tab_ids:
-            self._session_tab_ids.discard(tab_id)
-            async with _global_tab_registry_lock:
-                if tab_id in _global_tab_registry:
-                    del _global_tab_registry[tab_id]
-            logger.info(
-                f"[Session Tab Tracking] Removed closed tab: {tab_id}, session now has tabs: {self._session_tab_ids}"
-            )
+        self._session_tab_ids.discard(tab_id)
+        async with _global_tab_registry_lock:
+            _global_tab_registry.pop(tab_id, None)
+        logger.info(
+            f"[Session Tab Tracking] Closed tab: {tab_id}, session now has tabs: {self._session_tab_ids}"
+        )
 
         return result
 
@@ -469,6 +520,8 @@ class WebSocketBrowserWrapper(BaseWebSocketBrowserWrapper):
         """
         global _global_tab_registry, _global_tab_registry_lock
 
+        # Retiring the liveness record is what makes leftover tabs orphans.
+        _session_liveness.pop(self._wrapper_session_id, None)
         if not self._session_tab_ids:
             return
 

@@ -299,6 +299,8 @@ def _browser_enabled_tools() -> list[str]:
         "browser_console_exec",
         "browser_console_view",
         "browser_switch_tab",
+        "browser_close_tab",
+        "browser_get_tab_info",
         "browser_enter",
         "browser_visit_page",
         "browser_scroll",
