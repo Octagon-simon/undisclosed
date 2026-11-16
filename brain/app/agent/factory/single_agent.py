@@ -59,6 +59,17 @@ _CAPABILITY_ALIASES = {
     "computer use": "Desktop Control",
     "gui control": "Desktop Control",
     "mouse and keyboard": "Desktop Control",
+    "earshot": "Audio Ears",
+    "ears": "Audio Ears",
+    "audio ears toolkit": "Audio Ears",
+    "audio analysis": "Audio Ears",
+    "audio toolkit": "Audio Ears",
+    "sound analysis": "Audio Ears",
+    "sound toolkit": "Audio Ears",
+    "sound design": "Audio Ears",
+    "sfx": "Audio Ears",
+    "audio qa": "Audio Ears",
+    "sound qa": "Audio Ears",
 }
 
 # Purpose hints for the capabilities the model kept confusing. Names alone made
@@ -74,6 +85,11 @@ _CAPABILITY_HINTS = {
         "read a native app's accessibility tree, then press elements by id or "
         "click, type and scroll on the user's desktop instead of only looking "
         "at it"
+    ),
+    "Audio Ears": (
+        "hear sound: describe what a file sounds like, match it to a "
+        "description, find the best moments, map a film's timeline, check "
+        "realism, critique a soundtrack, and render SFX or a whole kit in code"
     ),
 }
 

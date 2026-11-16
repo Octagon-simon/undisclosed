@@ -43,6 +43,7 @@ from app.agent.toolkit.diff_toolkit import (
     WRITE_TOOL_NAMES as DIFF_WRITE_TOOL_NAMES,
     DiffToolkit,
 )
+from app.agent.toolkit.earshot_toolkit import EarshotToolkit
 from app.agent.toolkit.figma_toolkit import FigmaToolkit
 from app.agent.toolkit.file_write_toolkit import FileToolkit
 from app.agent.toolkit.git_toolkit import (
@@ -107,6 +108,9 @@ DEFAULT_SINGLE_AGENT_TOOLKIT_CONFIG: dict[str, Any] = {
     # devices. Off the tool list until a task asks for it (same deferral as the
     # page camera), and advertised only when a backend exists on this host.
     "app_screenshot": {"enabled": True},
+    # Ears: judge, time and generate sound through the installed earshot CLI.
+    # Deferred like the cameras, and advertised only when that CLI is present.
+    "audio_ears": {"enabled": True},
     "skill": {"enabled": True},
     "todo": {"enabled": True},
     "memory": {"enabled": True},
@@ -409,6 +413,30 @@ async def _build_single_agent_app_capture(
     if agent is None:
         assembly.toolkits_to_register_agent.append(toolkit)
         assembly.add_tools(tools, AppCaptureToolkit.toolkit_name())
+    else:
+        _register_lazy_toolkit(agent, toolkit)
+    return tools
+
+
+async def _build_single_agent_earshot(
+    options, config, working_directory, message_integration, assembly, agent
+):
+    """Build + register the earshot-backed ears. Nothing runs at build time;
+    the binary check already happened, so this only costs tool schemas."""
+    toolkit = EarshotToolkit(
+        options.project_id,
+        Agents.single_agent,
+        working_directory=working_directory,
+        model_type=getattr(options, "model_type", None),
+        model_platform=getattr(options, "model_platform", None),
+        **_options(config, "audio_ears"),
+    )
+    registered = message_integration.register_toolkits(toolkit)
+    tools = registered.get_tools()
+    _tag_tools(tools, EarshotToolkit.toolkit_name())
+    if agent is None:
+        assembly.toolkits_to_register_agent.append(toolkit)
+        assembly.add_tools(tools, EarshotToolkit.toolkit_name())
     else:
         _register_lazy_toolkit(agent, toolkit)
     return tools
@@ -726,6 +754,30 @@ async def assemble_single_agent_toolkits(
             logger.info(
                 "App Screenshots disabled: no window, simulator or Android "
                 "backend available on this host."
+            )
+
+    # Without the earshot CLI these tools can only return an install error, so
+    # a host that does not have it never sees the capability at all.
+    if _enabled(config, "audio_ears"):
+        #the probe shells out to the CLI, so keep it off the event loop
+        if await asyncio.to_thread(EarshotToolkit.available):
+            if _lazy_single_agent_extras():
+                assembly.deferred_capabilities[
+                    EarshotToolkit.toolkit_name()
+                ] = lambda agent: _build_single_agent_earshot(
+                    options, config, working_directory, message_integration,
+                    assembly, agent,
+                )
+            else:
+                await _build_single_agent_earshot(
+                    options, config, working_directory, message_integration,
+                    assembly, None,
+                )
+        else:
+            logger.info(
+                "Audio Ears disabled: the earshot CLI is not installed. "
+                "Install it with `%s`.",
+                EarshotToolkit.install_hint(),
             )
 
     # Only advertise input control where synthetic events can actually be
