@@ -62,6 +62,10 @@ _SCREEN_RECORDING_HELP = (
     "Undisclosed, then restart the app."
 )
 
+
+def _is_simulator(owner: str) -> bool:
+    return (owner or "").strip().lower() == "simulator"
+
 # --------------------------------------------------------------- CoreGraphics
 
 # CGEventType
@@ -456,6 +460,10 @@ class DesktopToolkit(BaseToolkit, RegisteredAgentToolkit, AbstractToolkit):
             FunctionTool(self.list_desktop_apps),
             FunctionTool(self.activate_app),
             FunctionTool(self.ui_tree),
+            FunctionTool(self.find_elements),
+            FunctionTool(self.wait_for),
+            FunctionTool(self.scroll_element),
+            FunctionTool(self.window_action),
             FunctionTool(self.element_at),
             FunctionTool(self.click_element),
             FunctionTool(self.set_element_value),
@@ -468,7 +476,7 @@ class DesktopToolkit(BaseToolkit, RegisteredAgentToolkit, AbstractToolkit):
             FunctionTool(self.request_desktop_permission),
         ]
 
-    def _blocked(self) -> str | None:
+    def _platform_blocked(self) -> str | None:
         #re-check the channel at call time: an agent built during a desktop turn
         #can be resumed by a Slack follow-up, and the toolkit would still be here
         channel = current_channel()
@@ -484,20 +492,33 @@ class DesktopToolkit(BaseToolkit, RegisteredAgentToolkit, AbstractToolkit):
             )
         if not _quartz():
             return "CoreGraphics is unavailable, so input events cannot be sent."
+        return None
+
+    def _blocked(self) -> str | None:
+        blocked = self._platform_blocked()
+        if blocked:
+            return blocked
         if accessibility_trusted() is False:
-            return f"Accessibility permission is not granted. {_ACCESSIBILITY_HELP}"
+            return (
+                "Accessibility is not granted, so element trees and synthetic "
+                "input are unavailable. Screenshots and window listing still "
+                f"work, because they need Screen Recording instead. "
+                f"{_ACCESSIBILITY_HELP}"
+            )
         return None
 
     @listen_toolkit()
     async def desktop_status(self) -> str:
         r"""Check whether the agent can drive the desktop, and in what space.
 
-        Call this before the first click. It reports the Accessibility grant,
-        the displays and their scale factor, and where the pointer is.
+        Call this before the first click. It reports the two separate macOS
+        grants (Accessibility for element trees and input, Screen Recording for
+        screenshots and window titles), the displays and their scale factor,
+        and where the pointer is.
 
         Returns:
-            A status block: permission, displays in logical points and pixels,
-            cursor position, and the frontmost app.
+            A status block: both permissions and what each unlocks, displays in
+            logical points and pixels, cursor position, and the frontmost app.
         """
         lines: list[str] = []
 
@@ -510,11 +531,38 @@ class DesktopToolkit(BaseToolkit, RegisteredAgentToolkit, AbstractToolkit):
 
         trusted = accessibility_trusted()
         if trusted is True:
-            lines.append("Accessibility: granted, input events will be delivered.")
+            lines.append(
+                "Accessibility: granted. Element trees and synthetic input work."
+            )
         elif trusted is False:
-            lines.append(f"Accessibility: NOT granted. {_ACCESSIBILITY_HELP}")
+            lines.append(
+                "Accessibility: NOT granted. Element trees and synthetic input "
+                f"will fail. {_ACCESSIBILITY_HELP}"
+            )
         else:
             lines.append("Accessibility: unknown (CoreGraphics did not report).")
+
+        recording = screen_capture_allowed()
+        if recording is True:
+            lines.append(
+                "Screen Recording: granted. Screenshots show real window "
+                "content and window titles are readable."
+            )
+        elif recording is False:
+            lines.append(
+                "Screen Recording: NOT granted. Screenshots may be wallpaper "
+                f"only and window titles come back empty. "
+                f"{_SCREEN_RECORDING_HELP}"
+            )
+        else:
+            lines.append("Screen Recording: unknown (CoreGraphics did not report).")
+
+        lines.append(
+            "These are separate grants: Accessibility does not enable "
+            "screenshots, and Screen Recording does not enable clicking. "
+            "Look-only work needs Screen Recording; acting on the UI needs "
+            "Accessibility. request_desktop_permission takes either service."
+        )
 
         screens = displays()
         for screen in screens:
@@ -704,12 +752,17 @@ class DesktopToolkit(BaseToolkit, RegisteredAgentToolkit, AbstractToolkit):
         depth: int = 8,
         max_nodes: int = 150,
         query: str = "",
+        skeleton: bool = False,
     ) -> str:
         r"""Read an app's UI tree: every element with a role, label and frame.
 
         This is the element-level alternative to guessing coordinates. Prefer
         it over mouse_click whenever you can name what you want to press,
         because frames are resolved from the live layout.
+
+        The iOS Simulator is the exception: macOS exposes no elements inside it,
+        so this returns a platform-limit note and the device screen rectangle
+        instead of a tree.
 
         Args:
             app (str): App name from list_desktop_apps, or a pid. Empty reads
@@ -719,6 +772,9 @@ class DesktopToolkit(BaseToolkit, RegisteredAgentToolkit, AbstractToolkit):
             max_nodes (int): Stop after this many elements.
             query (str): Optional case-insensitive filter over role, label,
                 value and identifier, e.g. "save" or "AXTextField".
+            skeleton (bool): Containers and actionable elements only, with a
+                child count each. Use it on a large app to see the shape first,
+                then read a subtree with query.
 
         Returns:
             An indented tree where each line starts with an element id, e.g.
@@ -726,13 +782,20 @@ class DesktopToolkit(BaseToolkit, RegisteredAgentToolkit, AbstractToolkit):
             ids to click_element or set_element_value. Ids expire on the next
             ui_tree or element_at call.
         """
-        blocked = self._ax_blocked()
+        blocked = self._platform_blocked()
         if blocked:
             return blocked
 
         pid, owner, error = ax_tree.resolve_target(app, list_windows())
         if error or pid is None:
             return error or "Could not resolve that app."
+
+        if _is_simulator(owner):
+            return self._simulator_note(pid, owner)
+
+        blocked = self._ax_blocked()
+        if blocked:
+            return blocked
 
         try:
             depth = max(1, min(int(depth or 8), 20))
@@ -746,6 +809,7 @@ class DesktopToolkit(BaseToolkit, RegisteredAgentToolkit, AbstractToolkit):
             max_depth=depth,
             max_nodes=max_nodes,
             query=query,
+            skeleton=skeleton,
         )
         if not rows:
             self._forget_tree()
@@ -767,6 +831,314 @@ class DesktopToolkit(BaseToolkit, RegisteredAgentToolkit, AbstractToolkit):
                 "screen.",
             ]
         )
+
+    @listen_toolkit()
+    async def find_elements(
+        self,
+        query: str,
+        app: str = "",
+        count_only: bool = False,
+    ) -> str:
+        r"""Find elements by role, label, value or identifier.
+
+        Cheaper than a full ui_tree when you already know what you are looking
+        for: pass "save", "AXTextField" or an identifier fragment and get only
+        the matches, each with its own id.
+
+        Args:
+            query (str): Case-insensitive substring over role, label, value
+                and identifier.
+            app (str): App name or pid. Empty reads the frontmost app.
+            count_only (bool): Return just the number of matches.
+
+        Returns:
+            The matching elements with ids, or the match count.
+        """
+        blocked = self._ax_blocked()
+        if blocked:
+            return blocked
+        needle = (query or "").strip()
+        if not needle:
+            return "Pass a query: a label, role, value or identifier fragment."
+
+        pid, owner, error = ax_tree.resolve_target(app, list_windows())
+        if error or pid is None:
+            return error or "Could not resolve that app."
+
+        rows, walk_error = await asyncio.to_thread(
+            ax_tree.snapshot,
+            pid,
+            max_depth=8,
+            max_nodes=400,
+            query=needle,
+            skeleton=False,
+        )
+        if not rows:
+            self._forget_tree()
+            return f"No element in {owner} matches {needle!r}. {walk_error}"
+        if count_only:
+            ax_tree.release_nodes(rows)
+            return (
+                f"{len(rows)} element(s) in {owner} (pid {pid}) match "
+                f"{needle!r}. Call find_elements without count_only to get ids."
+            )
+
+        prefix = self._remember_tree(rows)
+        lines = ax_tree.format_tree(rows, prefix=prefix)
+        return "\n".join(
+            [
+                f"{len(rows)} match(es) for {needle!r} in {owner} (pid {pid}).",
+                *lines,
+                "Ids expire on the next ui_tree, element_at, find_elements or "
+                "wait_for call.",
+            ]
+        )
+
+    @listen_toolkit()
+    async def wait_for(
+        self,
+        target: str,
+        app: str = "",
+        timeout: float = 10.0,
+    ) -> str:
+        r"""Wait until an element or window shows up, instead of guessing.
+
+        Polls the accessibility tree and the window list. Use it after an
+        action that starts loading, so the next step is not a blind click.
+
+        Args:
+            target (str): Text to wait for: a label, role, identifier, or a
+                fragment of a window title.
+            app (str): App name or pid. Empty uses the frontmost app.
+            timeout (float): Seconds to wait, 1 to 60.
+
+        Returns:
+            The element and its id once found, or what was still missing when
+            the wait ran out.
+        """
+        blocked = self._ax_blocked()
+        if blocked:
+            return blocked
+        needle = (target or "").strip()
+        if not needle:
+            return "Pass what to wait for: an element label or a window title."
+        try:
+            budget = max(1.0, min(float(timeout or 10), 60.0))
+        except (TypeError, ValueError):
+            return "timeout must be a number of seconds."
+
+        deadline = time.monotonic() + budget
+        last = "nothing was read yet"
+        while True:
+            windows = list_windows()
+            pid, owner, error = ax_tree.resolve_target(app, windows)
+            if error or pid is None:
+                return error or "Could not resolve that app."
+
+            window = next(
+                (
+                    entry
+                    for entry in windows
+                    if entry.get("pid") == pid
+                    and needle.lower() in (entry.get("title") or "").lower()
+                ),
+                None,
+            )
+            rows, walk_error = await asyncio.to_thread(
+                ax_tree.snapshot,
+                pid,
+                max_depth=8,
+                max_nodes=150,
+                query=needle.lower(),
+                want_actions=False,
+            )
+            waited = budget - max(0.0, deadline - time.monotonic())
+            if rows:
+                prefix = self._remember_tree(rows)
+                lines = ax_tree.format_tree(rows, prefix=prefix)
+                return "\n".join(
+                    [
+                        f"Found after {waited:.1f}s: {len(rows)} match(es) for "
+                        f"{needle!r} in {owner} (pid {pid}).",
+                        *lines,
+                        "Ids expire on the next tree read, so act now.",
+                    ]
+                )
+            if window:
+                return (
+                    f"Found window {window.get('title')!r} in {owner} after "
+                    f"{waited:.1f}s, but no element matched {needle!r}. Read it "
+                    "with ui_tree to find the control."
+                )
+            last = walk_error or f"no element matches {needle!r}"
+            if time.monotonic() >= deadline:
+                return (
+                    f"Timed out after {budget:.0f}s waiting for {needle!r} in "
+                    f"{owner} (pid {pid}). Last read: {last}. It may still be "
+                    "loading, or the control may live in another app; "
+                    "list_desktop_apps shows what is on screen."
+                )
+            await asyncio.sleep(0.4)
+
+    @listen_toolkit()
+    async def scroll_element(
+        self,
+        element_id: str,
+        direction: str = "down",
+        pages: int = 1,
+    ) -> str:
+        r"""Bring an element into view, or scroll the view it sits in.
+
+        Tries the element's AXScrollToVisible action first. When the element
+        does not support it, the wheel is turned over the element's center.
+
+        Args:
+            element_id (str): Id from the last ui_tree, find_elements or wait_for.
+            direction (str): "up" or "down", used only by the wheel fallback.
+            pages (int): Wheel notches, 1 to 10.
+
+        Returns:
+            Whether the element is visible now, or that the wheel was used.
+        """
+        blocked = self._blocked()
+        if blocked:
+            return blocked
+        row, error = self._lookup(element_id)
+        if row is None:
+            return error
+        direction = (direction or "down").strip().lower()
+        if direction not in ("up", "down"):
+            return 'direction must be "up" or "down".'
+        try:
+            pages = max(1, min(int(pages or 1), 10))
+        except (TypeError, ValueError):
+            return "pages must be a whole number."
+
+        code = await asyncio.to_thread(
+            ax_tree.perform, row["ref"], "AXScrollToVisible"
+        )
+        if code == ax_tree.ERR_SUCCESS:
+            return f"Scrolled {element_id} into view."
+        point = ax_tree.center(row.get("frame"))
+        if point is None:
+            return (
+                f"AXScrollToVisible failed ({ax_tree.error_text(code)}) and "
+                f"{element_id} has no on-screen frame to aim at."
+            )
+        notches = pages * 3 * (1 if direction == "up" else -1)
+        await asyncio.to_thread(_scroll, point[0], point[1], notches, 0)
+        await asyncio.sleep(0.15)
+        return (
+            f"AXScrollToVisible is not supported here "
+            f"({ax_tree.error_text(code)}), so the wheel was turned "
+            f"{pages * 3} notches {direction} at {point[0]}, {point[1]}. "
+            "Re-read the tree to check what is visible now."
+        )
+
+    @listen_toolkit()
+    async def window_action(
+        self,
+        action: str,
+        app: str = "",
+        x: int | None = None,
+        y: int | None = None,
+        width: int | None = None,
+        height: int | None = None,
+    ) -> str:
+        r"""Move, resize, minimize, restore or maximize an app window.
+
+        Args:
+            action (str): "list", "move", "resize", "minimize", "restore" or
+                "maximize".
+            app (str): App name or pid. Empty uses the frontmost app.
+            x (int): New left edge in points, for move.
+            y (int): New top edge in points, for move.
+            width (int): New width in points, for resize.
+            height (int): New height in points, for resize.
+
+        Returns:
+            The window's state after the change, or why it was refused.
+        """
+        blocked = self._ax_blocked()
+        if blocked:
+            return blocked
+        action = (action or "").strip().lower()
+        allowed = {"list", "move", "resize", "minimize", "restore", "maximize"}
+        if action not in allowed:
+            return f'action must be one of {", ".join(sorted(allowed))}.'
+
+        pid, owner, error = ax_tree.resolve_target(app, list_windows())
+        if error or pid is None:
+            return error or "Could not resolve that app."
+
+        entries = await asyncio.to_thread(ax_tree.windows, pid)
+        try:
+            if not entries:
+                return (
+                    f"{owner} (pid {pid}) reports no accessible windows. It "
+                    "may be running with no open window, or expose no AX windows."
+                )
+            if action == "list":
+                return "\n".join(
+                    [f"{owner} (pid {pid}) windows, front to back:"]
+                    + [
+                        self._window_line(entry, index)
+                        for index, entry in enumerate(entries, start=1)
+                    ]
+                )
+
+            window = entries[0]
+            if action == "minimize":
+                code = await asyncio.to_thread(
+                    ax_tree.set_minimized, window["ref"], True
+                )
+            elif action == "restore":
+                code = await asyncio.to_thread(
+                    ax_tree.set_minimized, window["ref"], False
+                )
+            elif action == "maximize":
+                screen = next((s for s in displays() if s["main"]), None)
+                if not screen:
+                    return "Could not read the main display to maximize onto."
+                left, top = screen["origin"]
+                code = await asyncio.to_thread(
+                    ax_tree.set_frame,
+                    window["ref"],
+                    x=left,
+                    y=top,
+                    width=screen["points"][0],
+                    height=screen["points"][1],
+                )
+            else:
+                if action == "move" and x is None and y is None:
+                    return "Pass x and/or y to move the window."
+                if action == "resize" and width is None and height is None:
+                    return "Pass width and/or height to resize the window."
+                code = await asyncio.to_thread(
+                    ax_tree.set_frame,
+                    window["ref"],
+                    x=x,
+                    y=y,
+                    width=width,
+                    height=height,
+                )
+            if code != ax_tree.ERR_SUCCESS:
+                return (
+                    f"{owner} refused {action}: {ax_tree.error_text(code)}. A "
+                    "full-screen window or a modal sheet can block the change."
+                )
+        finally:
+            ax_tree.release_nodes(entries)
+
+        await asyncio.sleep(0.2)
+        fresh = await asyncio.to_thread(ax_tree.windows, pid)
+        try:
+            state = (
+                self._window_line(fresh[0], 1) if fresh else "window state unknown"
+            )
+        finally:
+            ax_tree.release_nodes(fresh)
+        return f"{action.capitalize()} done for {owner}.{state}"
 
     @listen_toolkit()
     async def element_at(self, x: int, y: int) -> str:
@@ -1125,25 +1497,86 @@ class DesktopToolkit(BaseToolkit, RegisteredAgentToolkit, AbstractToolkit):
         return f"Pressed {chord}."
 
     @listen_toolkit()
-    async def request_desktop_permission(self) -> str:
-        r"""Ask macOS for the Accessibility grant this toolkit needs.
+    async def request_desktop_permission(self, service: str = "both") -> str:
+        r"""Ask macOS for the desktop grants this toolkit needs.
 
-        Call this when desktop_status reports the grant is missing. macOS shows
-        its own prompt; in a dev build you may have to add the binary by hand
-        in System Settings > Privacy & Security > Accessibility.
+        Accessibility and Screen Recording are separate TCC services: granting
+        one does not grant the other. Element trees and input need
+        Accessibility; screenshots and window titles need Screen Recording.
+
+        Args:
+            service (str): "accessibility", "screen_recording" or "both".
 
         Returns:
-            Whether the grant is now in place, plus what to do if it is not.
+            The state of each requested grant and what to do next.
         """
         if platform.system() != "Darwin":
             return f"Nothing to grant: this host is {platform.system()}."
 
+        wanted = (service or "both").strip().lower().replace("-", "_")
+        wanted = {
+            "input": "accessibility",
+            "ax": "accessibility",
+            "screen": "screen_recording",
+            "recording": "screen_recording",
+            "screenshot": "screen_recording",
+            "screenshots": "screen_recording",
+        }.get(wanted, wanted)
+        if wanted not in ("accessibility", "screen_recording", "both"):
+            return 'service must be "accessibility", "screen_recording" or "both".'
+
+        report: list[str] = []
+
+        if wanted in ("accessibility", "both"):
+            prompted = await self._prompt_accessibility()
+            if accessibility_trusted():
+                report.append(
+                    "Accessibility: granted; element trees and input work now."
+                )
+            else:
+                await self._run(
+                    [
+                        "open",
+                        "x-apple.systempreferences:com.apple.preference.security"
+                        "?Privacy_Accessibility",
+                    ]
+                )
+                prefix = "Asked macOS to prompt. " if prompted else ""
+                report.append(
+                    f"{prefix}Accessibility: still not granted. In the pane that "
+                    "just opened, add the app that hosts the brain (Undisclosed, "
+                    "or your terminal for a dev brain), enable it, then restart."
+                )
+
+        if wanted in ("screen_recording", "both"):
+            if screen_capture_allowed() is True:
+                report.append(
+                    "Screen Recording: granted; screenshots and window titles work."
+                )
+            else:
+                await self._run(
+                    [
+                        "open",
+                        "x-apple.systempreferences:com.apple.preference.security"
+                        "?Privacy_ScreenCapture",
+                    ]
+                )
+                report.append(
+                    "Screen Recording: not granted. Enable the app hosting the "
+                    "brain in the pane that just opened. macOS applies this "
+                    "grant only after that app restarts."
+                )
+
+        return "\n".join(report)
+
+    # ----------------------------------------------------------------- helpers
+
+    async def _prompt_accessibility(self) -> bool:
+        """Ask macOS to show its Accessibility prompt. True when it was shown."""
         libs = _quartz()
         if not libs:
-            return "CoreGraphics is unavailable, so the grant cannot be checked."
+            return False
         lib, cf = libs
-
-        prompted = False
         try:
             lib.AXIsProcessTrustedWithOptions.argtypes = [ctypes.c_void_p]
             lib.AXIsProcessTrustedWithOptions.restype = ctypes.c_bool
@@ -1170,33 +1603,16 @@ class DesktopToolkit(BaseToolkit, RegisteredAgentToolkit, AbstractToolkit):
                 ctypes.c_void_p.in_dll(cf, "kCFTypeDictionaryKeyCallBacks"),
                 ctypes.c_void_p.in_dll(cf, "kCFTypeDictionaryValueCallBacks"),
             )
-            if options:
-                try:
-                    lib.AXIsProcessTrustedWithOptions(options)
-                    prompted = True
-                finally:
-                    _release(cf, options)
+            if not options:
+                return False
+            try:
+                lib.AXIsProcessTrustedWithOptions(options)
+            finally:
+                _release(cf, options)
+            return True
         except Exception:
             logger.debug("accessibility prompt failed", exc_info=True)
-
-        if accessibility_trusted():
-            return "Accessibility is granted; desktop input will work now."
-
-        await self._run(
-            [
-                "open",
-                "x-apple.systempreferences:com.apple.preference.security"
-                "?Privacy_Accessibility",
-            ]
-        )
-        prefix = "Asked macOS to prompt. " if prompted else ""
-        return (
-            f"{prefix}Accessibility is still not granted. In the pane that "
-            "just opened, add the app that hosts the brain (Undisclosed, or "
-            "your terminal for a dev brain), enable it, then restart the app."
-        )
-
-    # ----------------------------------------------------------------- helpers
+            return False
 
     def _ax_blocked(self) -> str | None:
         blocked = self._blocked()
@@ -1209,6 +1625,47 @@ class DesktopToolkit(BaseToolkit, RegisteredAgentToolkit, AbstractToolkit):
                 "mouse_click."
             )
         return None
+
+    def _simulator_note(self, pid: int, owner: str) -> str:
+        device = next(
+            (
+                window
+                for window in list_windows()
+                if window.get("pid") == pid and window.get("bounds")
+            ),
+            None,
+        )
+        if device:
+            bounds = device["bounds"]
+            screen = (
+                f"the Simulator window is at {int(bounds[0])},{int(bounds[1])} "
+                f"and is {int(bounds[2])}x{int(bounds[3])} points"
+            )
+        else:
+            screen = "the Simulator window bounds were not reported"
+        return (
+            f"{owner} (pid {pid}) is the iOS Simulator, and macOS exposes no "
+            f"element tree inside it. This is a platform limit, not a missing "
+            f"permission: {screen}, but the only node under it is one AXGroup, "
+            "with no roles, labels or ids for the simulated app. Xcode has no "
+            "simctl tap either, so there are no accessibility ids to press "
+            "here.\n"
+            "What works: look with desktop_screenshot, whose point grid is "
+            "exactly the click grid, or with app_capture for the device image; "
+            "then act with mouse_click, mouse_drag and type_text on the device "
+            "screen. For labels, ids and flows, read the app source."
+        )
+
+    def _window_line(self, entry: dict, index: int) -> str:
+        frame = entry.get("frame")
+        area = (
+            f"{frame[0]},{frame[1]} {frame[2]}x{frame[3]}"
+            if frame
+            else "frame unknown"
+        )
+        title = f'"{entry["title"]}"' if entry.get("title") else "(untitled)"
+        minimized = " minimized" if entry.get("minimized") else ""
+        return f"  {index}. {title} at {area}{minimized}"
 
     def _remember_tree(self, rows: list[dict]) -> str:
         """Adopt a snapshot and return the id prefix for its elements."""

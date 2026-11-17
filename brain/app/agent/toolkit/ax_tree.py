@@ -167,6 +167,8 @@ def _libs():
             ctypes.c_void_p,
         ]
         ax.AXValueGetValue.restype = ctypes.c_bool
+        ax.AXValueCreate.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+        ax.AXValueCreate.restype = ctypes.c_void_p
         ax.AXValueGetType.argtypes = [ctypes.c_void_p]
         ax.AXValueGetType.restype = ctypes.c_uint32
         ax.AXValueGetTypeID.restype = ctypes.c_ulong
@@ -452,6 +454,7 @@ def _describe(ref, depth: int, want_actions: bool = True) -> dict | None:
         "identifier": identifier,
         "frame": _frame(ref),
         "actions": _actions(ref) if want_actions else [],
+        "children": 0,
     }
 
 
@@ -487,8 +490,12 @@ def snapshot(
     max_nodes: int = 150,
     query: str = "",
     want_actions: bool = True,
+    skeleton: bool = False,
 ) -> tuple[list[dict], str]:
     """Walk an app's accessibility tree.
+
+    `skeleton` keeps only containers and actionable elements, so a large app
+    costs a fraction of the payload when you only need the shape of it.
 
     Returns (rows, error). Each row is a dict with a retained `ref`, so the
     caller must pass the list to `release_nodes` when it is done with it.
@@ -526,9 +533,12 @@ def snapshot(
             if node is None:
                 continue
             children = _children(ref)
+            node["children"] = len(children)
             retained.extend(children)
 
             emit = bool(_label(node) or node["frame"] or node["actions"])
+            if skeleton:
+                emit = bool(node["children"] or node["actions"])
             opaque = node["role"] in _OPAQUE_ROLES
             if emit and _matches(node, needle):
                 rows.append(node)
@@ -569,6 +579,45 @@ def release_nodes(rows: list[dict]) -> None:
     for row in rows:
         _release(cf, row.get("ref"))
         row["ref"] = None
+
+
+def windows(pid: int) -> list[dict]:
+    """An app's top-level windows: retained ref, title, frame, minimized."""
+    libs = _libs()
+    if not libs:
+        return []
+    ax, cf = libs
+    app = ax.AXUIElementCreateApplication(int(pid))
+    if not app:
+        return []
+    entries: list[dict] = []
+    try:
+        try:
+            ax.AXUIElementSetMessagingTimeout(app, _MESSAGING_TIMEOUT)
+        except Exception:
+            pass
+        array = _attr(app, "AXWindows")
+        if not array:
+            return []
+        try:
+            for index in range(cf.CFArrayGetCount(array)):
+                ref = cf.CFArrayGetValueAtIndex(array, index)
+                if not ref:
+                    continue
+                cf.CFRetain(ref)
+                entries.append(
+                    {
+                        "ref": ref,
+                        "title": _text_attr(ref, "AXTitle"),
+                        "frame": _frame(ref),
+                        "minimized": _text_attr(ref, "AXMinimized") == "true",
+                    }
+                )
+        finally:
+            _release(cf, array)
+    finally:
+        _release(cf, app)
+    return entries
 
 
 def element_at(x: int, y: int) -> tuple[dict | None, str]:
@@ -639,6 +688,82 @@ def set_value(ref, text: str) -> int:
         _release(cf, value)
 
 
+def _set_attr(ref, name: str, value) -> int:
+    libs = _libs()
+    if not libs or not ref:
+        return ERR_ILLEGAL_ARGUMENT
+    ax, cf = libs
+    key = _cf_string(name)
+    if not key:
+        return ERR_ILLEGAL_ARGUMENT
+    try:
+        return ax.AXUIElementSetAttributeValue(ref, key, value)
+    finally:
+        _release(cf, key)
+
+
+def set_frame(
+    ref,
+    *,
+    x: float | None = None,
+    y: float | None = None,
+    width: float | None = None,
+    height: float | None = None,
+) -> int:
+    """Move or resize a window. Omitted parts keep their current value."""
+    libs = _libs()
+    if not libs or not ref:
+        return ERR_ILLEGAL_ARGUMENT
+    ax, cf = libs
+    current = _frame(ref)
+    if current is None:
+        return ERR_UNSUPPORTED_ATTRIBUTE
+
+    if x is not None or y is not None:
+        point = _CGPoint(
+            float(x if x is not None else current[0]),
+            float(y if y is not None else current[1]),
+        )
+        value = ax.AXValueCreate(_VALUE_CGPOINT, ctypes.byref(point))
+        if not value:
+            return ERR_ILLEGAL_ARGUMENT
+        try:
+            code = _set_attr(ref, "AXPosition", value)
+        finally:
+            _release(cf, value)
+        if code != ERR_SUCCESS:
+            return code
+
+    if width is not None or height is not None:
+        size = _CGSize(
+            float(width if width is not None else current[2]),
+            float(height if height is not None else current[3]),
+        )
+        value = ax.AXValueCreate(_VALUE_CGSIZE, ctypes.byref(size))
+        if not value:
+            return ERR_ILLEGAL_ARGUMENT
+        try:
+            return _set_attr(ref, "AXSize", value)
+        finally:
+            _release(cf, value)
+
+    return ERR_SUCCESS
+
+
+def set_minimized(ref, minimized: bool) -> int:
+    libs = _libs()
+    if not libs or not ref:
+        return ERR_ILLEGAL_ARGUMENT
+    _, cf = libs
+    try:
+        flag = ctypes.c_void_p.in_dll(
+            cf, "kCFBooleanTrue" if minimized else "kCFBooleanFalse"
+        )
+    except Exception:
+        return ERR_ILLEGAL_ARGUMENT
+    return _set_attr(ref, "AXMinimized", flag)
+
+
 # ------------------------------------------------------------------ formatting
 
 
@@ -666,6 +791,8 @@ def format_row(row: dict, element_id: str = "") -> str:
     frame = row.get("frame")
     if frame:
         parts.append(f"@ {frame[0]},{frame[1]} {frame[2]}x{frame[3]}")
+    if row.get("children"):
+        parts.append(f"children={row['children']}")
     actions = [name for name in row.get("actions") or [] if name != "AXPress"]
     if row.get("actions"):
         if "AXPress" in row["actions"]:

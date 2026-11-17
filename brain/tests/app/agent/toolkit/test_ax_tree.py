@@ -90,6 +90,12 @@ def test_format_row_shortens_long_labels():
     assert "\u2026" in line
 
 
+def test_format_row_shows_the_child_count():
+    row = _row()
+    row["children"] = 4
+    assert "children=4" in ax_tree.format_row(row)
+
+
 def test_center_of_a_frame():
     assert ax_tree.center((100, 200, 40, 20)) == (120, 210)
     assert ax_tree.center((100, 200, 0, 0)) is None
@@ -113,6 +119,7 @@ async def test_ui_tree_refuses_without_accessibility(monkeypatch, toolkit):
     monkeypatch.setattr(mod.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(mod, "_quartz", lambda: (object(), object()))
     monkeypatch.setattr(mod, "accessibility_trusted", lambda: False)
+    monkeypatch.setattr(mod, "list_windows", lambda: list(WINDOWS))
 
     result = await _raw(toolkit.ui_tree)(toolkit, "Notes")
     assert "Accessibility" in result
