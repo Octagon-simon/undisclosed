@@ -131,16 +131,24 @@ class SlackToolkit(BaseSlackToolkit, AbstractToolkit):
         try:
             slack_client = self._login_slack()
             if file_path:
-                response = slack_client.files_upload_v2(
-                    channel=channel_id,
-                    file=file_path,
-                    initial_comment=message,
-                )
+                upload_kwargs: dict[str, Any] = {
+                    "channel": channel_id,
+                    "file": file_path,
+                    "initial_comment": message,
+                }
+                if thread_ts:
+                    upload_kwargs["thread_ts"] = thread_ts
+                response = slack_client.files_upload_v2(**upload_kwargs)
                 return f"File sent successfully, got response: {response}"
             if user:
-                response = slack_client.chat_postEphemeral(
-                    channel=channel_id, text=message, user=user
-                )
+                ephemeral_kwargs: dict[str, Any] = {
+                    "channel": channel_id,
+                    "text": message,
+                    "user": user,
+                }
+                if thread_ts:
+                    ephemeral_kwargs["thread_ts"] = thread_ts
+                response = slack_client.chat_postEphemeral(**ephemeral_kwargs)
             else:
                 post_kwargs: dict[str, Any] = {
                     "channel": channel_id,
