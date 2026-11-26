@@ -41,18 +41,21 @@ _FAILURE_PREFIXES: tuple[str, ...] = (
     "failed to",
 )
 
-# Verbs that make a sentence a work request. Kept small and literal: this only
-# matters on a turn where NO tool ran, so a miss costs a stall and a false
-# positive costs one extra round trip.
-_ACTION_VERBS: frozenset[str] = frozenset(
+# A sentence that opens with one of these is a directive. The list is only a
+# rescue for "commit it. right?" style messages: without a question mark the
+# default is already work, so a verb missing here cannot hide a request unless
+# the same message also asks a question.
+_DIRECTIVE_VERBS: frozenset[str] = frozenset(
     {
         "add",
         "apply",
+        "build",
         "bump",
         "change",
         "check",
         "clean",
         "commit",
+        "confirm",
         "continue",
         "convert",
         "create",
@@ -65,19 +68,23 @@ _ACTION_VERBS: frozenset[str] = frozenset(
         "edit",
         "enable",
         "ensure",
+        "find",
         "fix",
         "go",
         "implement",
         "improve",
+        "inspect",
         "install",
         "investigate",
         "make",
         "migrate",
         "move",
+        "open",
         "patch",
         "port",
         "print",
         "proceed",
+        "pull",
         "read",
         "refactor",
         "remove",
@@ -93,6 +100,7 @@ _ACTION_VERBS: frozenset[str] = frozenset(
         "split",
         "start",
         "stop",
+        "take",
         "test",
         "tidy",
         "trace",
@@ -104,9 +112,8 @@ _ACTION_VERBS: frozenset[str] = frozenset(
     }
 )
 
-# Words that open a question. "how do I fix this" asks for an answer; "fix this"
-# asks for work. Checked per sentence so trailing small talk cannot mask an
-# imperative clause earlier in the message.
+# Words that open a question. A message with a question and no directive opts
+# out of the work default, because there the user wants an answer.
 _INTERROGATIVE_OPENERS: frozenset[str] = frozenset(
     {
         "am",
@@ -120,6 +127,7 @@ _INTERROGATIVE_OPENERS: frozenset[str] = frozenset(
         "has",
         "have",
         "how",
+        "how's",
         "is",
         "may",
         "should",
@@ -127,12 +135,18 @@ _INTERROGATIVE_OPENERS: frozenset[str] = frozenset(
         "was",
         "were",
         "what",
+        "what's",
+        "whats",
         "when",
+        "when's",
         "where",
+        "where's",
         "which",
         "who",
+        "who's",
         "whose",
         "why",
+        "why's",
         "will",
         "would",
     }
@@ -276,26 +290,30 @@ def _strip_polite_prefix(tokens: list[str]) -> list[str]:
 
 
 def looks_like_action_request(question: str) -> bool:
-    """True when the message contains an imperative clause asking for work.
+    """True unless the message is only questions or a chat acknowledgement.
 
-    Deliberately conservative: any imperative clause anywhere in the message
-    counts, so "okay. commit what we have. developer agent is the workforce
-    mode right?" is a work request. Pure questions ("how do I fix this?") are
-    not, because there the user wants an answer, not a change.
+    An execution agent defaults to work: a statement, a fragment, or an
+    imperative all create an obligation, because guessing intent from a verb
+    whitelist missed phrasings like "pull up the doc" and "the build is
+    broken". A message with a question and no directive asks for an answer
+    instead, so it opts out. This only decides a turn where no tool ran, so a
+    false positive costs one round trip while a miss stalls the turn.
     """
     text = (question or "").strip()
     if not text:
         return False
+    if " ".join(_tokens(text)) in _CHATTY_MESSAGES:
+        return False
+    has_question = False
     for sentence in _SENTENCE_SPLIT.split(text):
         tokens = _strip_polite_prefix(_tokens(sentence))
-        if not tokens:
-            continue
-        head = tokens[0]
-        if head in _INTERROGATIVE_OPENERS:
-            continue
-        if head in _ACTION_VERBS:
+        if tokens and tokens[0] in _DIRECTIVE_VERBS:
             return True
-    return False
+        if sentence.strip().endswith("?") or (
+            tokens and tokens[0] in _INTERROGATIVE_OPENERS
+        ):
+            has_question = True
+    return not has_question
 
 
 def classify_tool_result(tool: str, result: Any) -> ToolOutcome:
@@ -432,7 +450,6 @@ _CHATTY_MESSAGES: frozenset[str] = frozenset(
         "hello",
         "yo",
         "how are you",
-        "how are you?",
         "thanks",
         "thank you",
         "ok",
@@ -440,6 +457,20 @@ _CHATTY_MESSAGES: frozenset[str] = frozenset(
         "cool",
         "nice",
         "great",
+        "got it",
+        "perfect",
+        "all good",
+        "looks good",
+        "sounds good",
+        "ok sounds good",
+        "okay sounds good",
+        "that works",
+        "that's great",
+        "nice work",
+        "good job",
+        "well done",
+        "hi there",
+        "hey there",
     }
 )
 

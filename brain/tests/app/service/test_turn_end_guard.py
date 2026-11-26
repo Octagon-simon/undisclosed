@@ -57,6 +57,30 @@ class TestLooksLikeActionRequest:
     def test_go_ahead_is_a_work_request(self) -> None:
         assert looks_like_action_request("yes, go ahead")
 
+    def test_verbs_outside_the_old_whitelist_are_work(self) -> None:
+        # the removed verb list missed these and let the turn end
+        assert looks_like_action_request("pull up the turn end doc")
+        assert looks_like_action_request("build me a landing page")
+        assert looks_like_action_request("find where this function is used")
+
+    def test_a_statement_is_a_work_request(self) -> None:
+        assert looks_like_action_request("the build is broken")
+
+    def test_contracted_questions_are_not_work_requests(self) -> None:
+        assert not looks_like_action_request("what's the difference?")
+        assert not looks_like_action_request("why's the test red?")
+
+    def test_a_long_question_is_not_a_work_request(self) -> None:
+        # opens with a noun, not an interrogative, but the sentence is a question
+        assert not looks_like_action_request(
+            "a friend said backups should be cleared after every task. "
+            "while that matters, how do we balance it with asking permission?"
+        )
+
+    def test_acknowledgement_is_not_a_work_request(self) -> None:
+        assert not looks_like_action_request("looks good")
+        assert not looks_like_action_request("sounds good")
+
 
 class TestClassifyToolResult:
     def test_governance_denial_is_blocked(self) -> None:
