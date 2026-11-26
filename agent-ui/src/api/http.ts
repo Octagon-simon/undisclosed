@@ -120,6 +120,9 @@ type FetchRequestOptions = {
   signal?: AbortSignal;
 };
 
+// well above the healthy round trip (~1 s) and below the brain watchdog
+export const DEFAULT_PROXY_READ_TIMEOUT_MS = 30_000;
+
 async function fetchRequest(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   url: string,
@@ -472,7 +475,8 @@ async function proxyFetchRequest(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   url: string,
   data?: Record<string, any>,
-  customHeaders: Record<string, string> = {}
+  customHeaders: Record<string, string> = {},
+  requestOptions: FetchRequestOptions = {}
 ): Promise<any> {
   const baseURL = await getProxyBaseURL();
   const fullUrl = `${baseURL}${url}`;
@@ -504,7 +508,11 @@ async function proxyFetchRequest(
     );
   }, 10_000);
 
-  const options: RequestInit = { method, headers };
+  const options: RequestInit = {
+    method,
+    headers,
+    signal: requestOptions.signal,
+  };
 
   let fetchPromise: Promise<Response>;
 
@@ -531,6 +539,20 @@ async function proxyFetchRequest(
 
 export const proxyFetchGet = (url: string, params?: any, headers?: any) =>
   proxyFetchRequest('GET', url, params, headers);
+
+/**
+ * read the same as proxyFetchGet, but with a deadline: a brain that never
+ * answers rejects instead of leaving a spinner running forever.
+ */
+export const proxyFetchGetWithTimeout = (
+  url: string,
+  params?: any,
+  headers?: any,
+  timeoutMs = DEFAULT_PROXY_READ_TIMEOUT_MS
+) =>
+  proxyFetchRequest('GET', url, params, headers, {
+    signal: AbortSignal.timeout(timeoutMs),
+  });
 
 export const proxyFetchPost = (url: string, data?: any, headers?: any) =>
   proxyFetchRequest('POST', url, data, headers);

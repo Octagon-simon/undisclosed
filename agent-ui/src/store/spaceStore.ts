@@ -13,7 +13,7 @@
 // limitations under the License.
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
 
-import { proxyFetchGet } from '@/api/http';
+import { proxyFetchGetWithTimeout } from '@/api/http';
 import { generateUniqueId } from '@/lib';
 import { getAuthEnvironmentKey } from '@/lib/authEnvironment';
 import {
@@ -422,7 +422,7 @@ const fetchHistoryProjectSidebarMetaMap = async (spaceId: string) => {
     include_tasks: 'true',
     space_id: spaceId,
   });
-  const response = (await proxyFetchGet(
+  const response = (await proxyFetchGetWithTimeout(
     `/api/v1/chat/histories/grouped?${params.toString()}`
   )) as { projects?: ProjectGroup[] } | null;
   const metaByProjectId = new Map<

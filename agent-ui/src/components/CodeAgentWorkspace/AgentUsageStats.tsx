@@ -20,7 +20,7 @@
  * lightweight "how much am I using" surface (the Antigravity-style overview).
  */
 
-import { proxyFetchGet } from '@/api/http';
+import { proxyFetchGetWithTimeout } from '@/api/http';
 import { ensureProjectLoaded } from '@/components/ProjectPageSidebar/projectNav';
 import { useFeedbackStore } from '@/store/feedbackStore';
 import { useProjectRuntimeStore } from '@/store/projectRuntimeStore';
@@ -212,7 +212,7 @@ export default function AgentUsageStats({
     useQuery<GroupedResponse>({
       queryKey: ['agent-usage-grouped', activeSpaceId ?? null],
       queryFn: () =>
-        proxyFetchGet('/api/v1/chat/histories/grouped', {
+        proxyFetchGetWithTimeout('/api/v1/chat/histories/grouped', {
           page: 1,
           size: 200,
           // Need tasks[0].question to title auto-named conversations by their
@@ -221,6 +221,9 @@ export default function AgentUsageStats({
           ...(activeSpaceId ? { space_id: activeSpaceId } : {}),
         }),
       staleTime: 30_000,
+      // the request is already deadline-bound, so a silent retry chain would
+      // only stretch the wait; the Refresh button is the retry
+      retry: false,
     });
 
   const projects = (data?.projects ?? []).slice().sort((a, b) => {

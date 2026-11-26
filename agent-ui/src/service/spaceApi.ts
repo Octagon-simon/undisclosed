@@ -1,4 +1,5 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+// Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -15,6 +16,7 @@
 import {
   proxyFetchDelete,
   proxyFetchGet,
+  proxyFetchGetWithTimeout,
   proxyFetchPatch,
   proxyFetchPost,
 } from '@/api/http';
@@ -200,7 +202,9 @@ export const proxyUpdateSpace = async (
 export const proxyFetchSpaceProjects = async (
   spaceId: string
 ): Promise<ServerProject[]> => {
-  const projects = await proxyFetchGet(`/api/v1/spaces/${spaceId}/projects`);
+  const projects = await proxyFetchGetWithTimeout(
+    `/api/v1/spaces/${spaceId}/projects`
+  );
   return projects;
 };
 

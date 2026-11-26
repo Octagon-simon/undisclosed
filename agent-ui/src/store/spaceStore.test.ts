@@ -1,4 +1,5 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+// Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -35,6 +36,7 @@ vi.mock('@/store/authStore', () => ({
 
 vi.mock('@/api/http', () => ({
   proxyFetchGet: vi.fn().mockResolvedValue({ projects: [] }),
+  proxyFetchGetWithTimeout: vi.fn().mockResolvedValue({ projects: [] }),
 }));
 
 vi.mock('@/service/spaceApi', () => ({

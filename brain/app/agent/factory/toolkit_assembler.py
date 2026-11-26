@@ -93,6 +93,10 @@ from app.utils.browser_view_registry import remember_browser
 
 logger = logging.getLogger("toolkit_assembler")
 
+# a dead MCP server must not hold the first token: one attempt, hard deadline
+# per client. must clear a cold `npx mcp-remote` handshake, measured at 6.5s.
+MCP_CONNECT_TIMEOUT_S = 10.0
+
 DEFAULT_SINGLE_AGENT_TOOLKIT_CONFIG: dict[str, Any] = {
     "human": {"enabled": True},
     "file": {"enabled": True},
@@ -1174,6 +1178,8 @@ async def assemble_single_agent_toolkits(
             mcp_options = {
                 "config_dict": mcp_config,
                 "timeout": 180,
+                "per_client_timeout": MCP_CONNECT_TIMEOUT_S,
+                "max_retries": 0,
                 **_options(config, "mcp"),
             }
             toolkit = MCPToolkit(**mcp_options)
