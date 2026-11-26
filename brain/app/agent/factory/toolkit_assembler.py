@@ -17,6 +17,7 @@ import asyncio
 import logging
 import os
 import platform
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -1183,14 +1184,21 @@ async def assemble_single_agent_toolkits(
                 **_options(config, "mcp"),
             }
             toolkit = MCPToolkit(**mcp_options)
+            mcp_started = time.perf_counter()
             try:
                 await toolkit.connect()
             except Exception:
                 logger.error("Failed to connect MCPToolkit", exc_info=True)
             else:
-                for capability, server_tools in _mcp_tools_by_server(
-                    toolkit, mcp_config
-                ).items():
+                tools_by_server = _mcp_tools_by_server(toolkit, mcp_config)
+                logger.info(
+                    "[latency] mcp connect %.2fs: %d/%d servers, %d tools",
+                    time.perf_counter() - mcp_started,
+                    len(tools_by_server),
+                    len(mcp_config.get("mcpServers") or {}),
+                    sum(len(tools) for tools in tools_by_server.values()),
+                )
+                for capability, server_tools in tools_by_server.items():
                     assembly.add_tools(server_tools, capability)
 
     if _enabled(config, "agent") and can_delegate:

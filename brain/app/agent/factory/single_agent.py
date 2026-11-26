@@ -17,6 +17,7 @@ import asyncio
 import logging
 import platform
 import re
+import time
 from dataclasses import dataclass
 from typing import Literal
 
@@ -157,6 +158,7 @@ async def single_agent(
     working_directory = get_working_directory(options)
     current_task_id = task_id or options.task_id
 
+    build_started = time.perf_counter()
     assembly = await assemble_single_agent_toolkits(
         options,
         task_id=current_task_id,
@@ -166,6 +168,7 @@ async def single_agent(
         current_depth=runtime.depth,
         max_depth=runtime.max_depth,
     )
+    toolkits_elapsed = time.perf_counter() - build_started
 
     system_message = SINGLE_AGENT_SYS_PROMPT.format(
         platform_system=platform.system(),
@@ -242,6 +245,11 @@ async def single_agent(
         toolkits_to_register_agent=assembly.toolkits_to_register_agent,
     )
     agent._tool_rag_selector = tool_rag_selector
+    logger.info(
+        "[latency] agent build %.2fs: toolkits %.2fs",
+        time.perf_counter() - build_started,
+        toolkits_elapsed,
+    )
 
     # The `load_capability` meta-tool: lets the agent attach a whole toolkit
     # on demand mid-task (CAMEL rebuilds tool schemas each iteration, so newly
