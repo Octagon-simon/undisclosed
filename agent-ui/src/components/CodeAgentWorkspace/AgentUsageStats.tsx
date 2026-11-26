@@ -20,7 +20,10 @@
  * lightweight "how much am I using" surface (the Antigravity-style overview).
  */
 
-import { proxyFetchGetWithTimeout } from '@/api/http';
+import {
+  DEFAULT_PROXY_READ_TIMEOUT_MS,
+  proxyFetchGetWithTimeout,
+} from '@/api/http';
 import { ensureProjectLoaded } from '@/components/ProjectPageSidebar/projectNav';
 import { useFeedbackStore } from '@/store/feedbackStore';
 import { useProjectRuntimeStore } from '@/store/projectRuntimeStore';
@@ -208,7 +211,7 @@ export default function AgentUsageStats({
     onOpenConversation?.();
   };
 
-  const { data, isLoading, isError, refetch, isFetching } =
+  const { data, isLoading, isError, error, refetch, isFetching } =
     useQuery<GroupedResponse>({
       queryKey: ['agent-usage-grouped', activeSpaceId ?? null],
       queryFn: () =>
@@ -271,7 +274,11 @@ export default function AgentUsageStats({
         </div>
       ) : isError ? (
         <div className="flex flex-1 items-center justify-center p-6 text-center text-label-xs text-ds-text-neutral-subtle-default">
-          Couldn&apos;t load usage. Try refreshing.
+          {(error as { name?: string } | null)?.name === 'TimeoutError'
+            ? `The brain did not answer in ${Math.round(
+                DEFAULT_PROXY_READ_TIMEOUT_MS / 1000
+              )} s. Try refreshing.`
+            : `Couldn't load usage. Try refreshing.`}
         </div>
       ) : (
         <>

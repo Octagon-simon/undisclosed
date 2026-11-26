@@ -120,8 +120,10 @@ type FetchRequestOptions = {
   signal?: AbortSignal;
 };
 
-// well above the healthy round trip (~1 s) and below the brain watchdog
-export const DEFAULT_PROXY_READ_TIMEOUT_MS = 30_000;
+// interactive refresh: a healthy round trip is ~1 s, and a brain wedged in a
+// turn stops answering entirely, so 10 s of headroom then a clear error beats
+// a spinner the user cannot tell apart from "forever"
+export const DEFAULT_PROXY_READ_TIMEOUT_MS = 10_000;
 
 async function fetchRequest(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
@@ -246,7 +248,8 @@ async function handleResponse(
 
     return resData;
   } catch (err: any) {
-    if (err?.name === 'AbortError') {
+    // AbortSignal.timeout() rejects as TimeoutError, not AbortError
+    if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
       throw err;
     }
 
