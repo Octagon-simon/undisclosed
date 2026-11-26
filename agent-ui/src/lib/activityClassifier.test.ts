@@ -65,3 +65,54 @@ describe('memory activity labels', () => {
     expect(formatActivitySummary(items)).toBe('2 memory writes');
   });
 });
+
+describe('skill activity labels', () => {
+  function skillTool(
+    method: string,
+    status: 'running' | 'done',
+    input = '{}'
+  ): ToolItem {
+    return {
+      kind: 'tool',
+      id: `s-${method}-${status}`,
+      rowTitle: '',
+      toolkitName: 'SkillToolkit',
+      method,
+      detail: '',
+      input,
+      output: '',
+      status,
+    };
+  }
+
+  const load = (status: 'running' | 'done') =>
+    classifyToolItem(
+      skillTool('load_skill', status, "skill_name='senior-engineer'")
+    );
+
+  it('shows a skill load as its own activity', () => {
+    expect(load('running')).toMatchObject({
+      category: 'skill',
+      verb: 'Loading skill',
+      object: 'senior-engineer',
+    });
+    expect(load('done')).toMatchObject({
+      category: 'skill',
+      verb: 'Loaded skill',
+      object: 'senior-engineer',
+    });
+  });
+
+  it('counts skill loads in the summary', () => {
+    expect(formatActivitySummary([load('done')])).toBe('1 skill loaded');
+    expect(formatActivitySummary([load('done'), load('done')])).toBe(
+      '2 skills loaded'
+    );
+  });
+
+  it('keeps skill listing out of the summary', () => {
+    expect(classifyToolItem(skillTool('list_skills', 'done')).category).toBe(
+      'other'
+    );
+  });
+});

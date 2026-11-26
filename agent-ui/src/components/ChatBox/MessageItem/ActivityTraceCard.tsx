@@ -37,6 +37,7 @@ import { cn } from '@/lib/utils';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useHost } from '@/host';
 import {
+  BookOpen,
   Brain,
   ChevronDown,
   ChevronRight,
@@ -229,6 +230,7 @@ export const ACTIVITY_CATEGORY_ICON: Record<ActivityCategory, LucideIcon> = {
   browser: Globe,
   read: FileText,
   memory: Brain,
+  skill: BookOpen,
   mcp: Plug,
   capabilities: Puzzle,
   other: FileText,
@@ -446,6 +448,12 @@ export const METRIC_META: Record<
     tone: 'text-ds-text-neutral-default-default',
     description: 'recalling project memory',
   },
+  skill: {
+    label: 'skills',
+    groupLabel: 'Skills',
+    tone: 'text-ds-text-information-default-default',
+    description: 'loading a skill',
+  },
   mcp: {
     label: 'connector actions',
     groupLabel: 'Connectors',
@@ -476,7 +484,11 @@ export const METRIC_ORDER: MeaningCategory[] = [
  * attaching a toolkit is setup, not work the user asked for. Keeping it out of
  * METRIC_ORDER is what keeps the pill row from growing on every turn.
  */
-const GROUP_ORDER: MeaningCategory[] = [...METRIC_ORDER, 'capabilities'];
+const GROUP_ORDER: MeaningCategory[] = [
+  ...METRIC_ORDER,
+  'skill',
+  'capabilities',
+];
 
 /** One category plus the operations that fired in it. */
 export interface ActivityGroupView {

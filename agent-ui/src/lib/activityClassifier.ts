@@ -41,6 +41,7 @@ export type ActivityCategory =
   | 'browser'
   | 'read'
   | 'memory'
+  | 'skill'
   | 'mcp'
   | 'capabilities'
   | 'other';
@@ -647,11 +648,12 @@ export function classifyToolItem(item: ToolItem): ActivityItem {
       'page';
   } else if (toolkit.includes('skill')) {
     // SkillToolkit · Load_skill / List_skills / Search_skills
-    category = 'other';
+    // skill loads are real work (they read the instructions); listing is setup
     if (method.includes('list')) {
       verb = 'Listed';
       object = 'skills';
     } else if (method.includes('load') || method.includes('use')) {
+      category = 'skill';
       verb = 'Loaded skill';
       object =
         extractParam(item.input, ['skill_name', 'name', 'skill']) || 'skill';
@@ -833,6 +835,7 @@ const CATEGORY_NOUNS: Record<
   browser: ['browser action', 'browser actions'],
   shell: ['command', 'commands'],
   memory: ['memory write', 'memory writes'],
+  skill: ['skill loaded', 'skills loaded'],
   mcp: ['connector action', 'connector actions'],
   capabilities: ['capability loaded', 'capabilities loaded'],
 };
@@ -848,6 +851,7 @@ export function summarizeActivities(
     browser: 0,
     shell: 0,
     memory: 0,
+    skill: 0,
     mcp: 0,
     capabilities: 0,
   };
