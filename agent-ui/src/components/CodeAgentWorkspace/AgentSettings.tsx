@@ -27,6 +27,7 @@ import {
   type VscodeImportOutcome,
 } from '@/host';
 import { LocaleEnum, switchLanguage } from '@/i18n';
+import { useAuthStore } from '@/store/authStore';
 import {
   FolderOpen,
   Keyboard,
@@ -99,6 +100,10 @@ export default function AgentSettings() {
   const { t, i18n } = useTranslation();
   const host = useHost();
   const current = i18n.language;
+  const clearBackupsAfterTurn = useAuthStore((s) => s.clearBackupsAfterTurn);
+  const setClearBackupsAfterTurn = useAuthStore(
+    (s) => s.setClearBackupsAfterTurn
+  );
   const [busy, setBusy] = useState<VscodeImportKind | null>(null);
   const [results, setResults] = useState<
     Partial<Record<VscodeImportKind, VscodeImportOutcome>>
@@ -253,6 +258,39 @@ export default function AgentSettings() {
           })}
         </span>
       </label>
+
+      <div className="mt-3 flex items-start justify-between gap-3 rounded-xl border border-solid border-ds-border-neutral-default-default bg-ds-bg-neutral-muted-default px-3 py-3">
+        <div className="min-w-0">
+          <div className="text-label-sm font-medium text-ds-text-neutral-default-default">
+            {t('setting.clear-backups', {
+              defaultValue: 'Clear backups after every turn',
+            })}
+          </div>
+          <div className="mt-0.5 text-label-xs leading-relaxed text-ds-text-neutral-subtle-default">
+            {t('setting.clear-backups-description', {
+              defaultValue:
+                'Delete the timestamped .bak copies the agent writes, old ones included, at the end of every turn. Off keeps them so edits stay restorable.',
+            })}
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={clearBackupsAfterTurn}
+          onClick={() => setClearBackupsAfterTurn(!clearBackupsAfterTurn)}
+          //same pinned colors as the memory switch: the ds brand token is unmapped in the embed theme
+          style={{
+            backgroundColor: clearBackupsAfterTurn ? '#22c55e' : '#6b7280',
+          }}
+          className="relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors"
+        >
+          <span
+            className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-all ${
+              clearBackupsAfterTurn ? 'left-[18px]' : 'left-0.5'
+            }`}
+          />
+        </button>
+      </div>
 
       <div className="my-4 border-t border-solid border-ds-border-neutral-subtle-default" />
 
