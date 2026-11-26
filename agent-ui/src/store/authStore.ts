@@ -95,6 +95,12 @@ interface AuthState {
   /** Show a reasoning model's thoughts in a collapsible thinking block. */
   showThinking: boolean;
   /**
+   * Delete the agent's timestamped `.bak` copies at the end of every turn,
+   * older ones included. Off leaves them so edits stay restorable. Sent to the
+   * Brain as `toolkit_config.cleanup.clear_backups`.
+   */
+  clearBackupsAfterTurn: boolean;
+  /**
    * Feature flag for the embedded code editor (Eclipse Theia). Off by
    * default — not everyone wants an IDE, and enabling it spawns a local
    * editor server. Gates both the "Code" workspace tab and the spawn.
@@ -160,6 +166,7 @@ interface AuthState {
   setMemoryEnabled: (memoryEnabled: boolean) => void;
   setKeepBrowserWarm: (keepBrowserWarm: boolean) => void;
   setShowThinking: (showThinking: boolean) => void;
+  setClearBackupsAfterTurn: (clearBackupsAfterTurn: boolean) => void;
   setCodeEditorEnabled: (codeEditorEnabled: boolean) => void;
   setCodeEditorLastFolder: (codeEditorLastFolder: string | null) => void;
   setCodeEditorDockWidth: (codeEditorDockWidth: number) => void;
@@ -273,6 +280,7 @@ const authStore = create<AuthState>()(
       memoryEnabled: true,
       keepBrowserWarm: false,
       showThinking: true,
+      clearBackupsAfterTurn: false,
       codeEditorEnabled: false,
       codeEditorLastFolder: null,
       codeEditorDockWidth: 420,
@@ -412,6 +420,9 @@ const authStore = create<AuthState>()(
       setMemoryEnabled: (memoryEnabled) => set({ memoryEnabled }),
       setKeepBrowserWarm: (keepBrowserWarm) => set({ keepBrowserWarm }),
       setShowThinking: (showThinking) => set({ showThinking }),
+
+      setClearBackupsAfterTurn: (clearBackupsAfterTurn) =>
+        set({ clearBackupsAfterTurn }),
 
       setCodeEditorEnabled: (codeEditorEnabled) => set({ codeEditorEnabled }),
 
@@ -642,6 +653,7 @@ const authStore = create<AuthState>()(
         memoryEnabled: state.memoryEnabled,
         keepBrowserWarm: state.keepBrowserWarm,
         showThinking: state.showThinking,
+        clearBackupsAfterTurn: state.clearBackupsAfterTurn,
         codeEditorEnabled: state.codeEditorEnabled,
         codeEditorLastFolder: state.codeEditorLastFolder,
         codeEditorDockWidth: state.codeEditorDockWidth,

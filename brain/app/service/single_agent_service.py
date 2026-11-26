@@ -80,6 +80,7 @@ from app.utils.agent_memory import (
     record_agent_memory_snapshot,
 )
 from app.utils.file_utils import (
+    clear_turn_backups,
     get_working_directory,
     resolve_attach_refs,
     resolve_upload_ref,
@@ -1603,6 +1604,7 @@ async def single_agent_solve(
                 "working_directory": get_working_directory(options, task_lock),
             },
         )
+        await clear_turn_backups(options, task_lock)
         return content, total_tokens
 
     pending_queue_get: asyncio.Task[Any] = asyncio.create_task(

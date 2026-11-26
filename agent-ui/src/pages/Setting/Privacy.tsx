@@ -1,4 +1,5 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+// Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -29,6 +30,12 @@ export default function SettingPrivacy() {
   const codeEditorEnabled = useAuthStore((state) => state.codeEditorEnabled);
   const setCodeEditorEnabled = useAuthStore(
     (state) => state.setCodeEditorEnabled
+  );
+  const clearBackupsAfterTurn = useAuthStore(
+    (state) => state.clearBackupsAfterTurn
+  );
+  const setClearBackupsAfterTurn = useAuthStore(
+    (state) => state.setClearBackupsAfterTurn
   );
 
   useEffect(() => {
@@ -184,6 +191,31 @@ export default function SettingPrivacy() {
               <Switch
                 checked={codeEditorEnabled}
                 onCheckedChange={setCodeEditorEnabled}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Backup Cleanup Section */}
+        <div className="rounded-2xl bg-ds-bg-neutral-default-default px-6 py-4">
+          <div className="flex items-center justify-between gap-md">
+            <div className="flex min-w-0 flex-col gap-2">
+              <div className="text-body-base font-bold text-ds-text-neutral-default-default">
+                {t('setting.clear-backups', {
+                  defaultValue: 'Clear backups after every turn',
+                })}
+              </div>
+              <div className="text-body-sm font-normal text-ds-text-neutral-default-default">
+                {t('setting.clear-backups-description', {
+                  defaultValue:
+                    'Delete the timestamped .bak copies the agent writes, old ones included, at the end of every turn. Off keeps them so edits stay restorable.',
+                })}
+              </div>
+            </div>
+            <div className="flex items-center justify-center">
+              <Switch
+                checked={clearBackupsAfterTurn}
+                onCheckedChange={setClearBackupsAfterTurn}
               />
             </div>
           </div>

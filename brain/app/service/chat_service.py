@@ -98,6 +98,7 @@ from app.utils.agent_memory import (
 from app.utils.event_loop_utils import set_main_event_loop
 from app.utils.file_utils import (
     DEFAULT_SKIP_EXTENSIONS,
+    clear_turn_backups,
     get_working_directory,
     list_files,
     resolve_attach_refs,
@@ -1304,6 +1305,8 @@ async def step_solve(
                         "project_id mismatch"
                     )
 
+                await clear_turn_backups(options, task_lock)
+
                 # Mark task as done and preserve context (like Action.end does)
                 task_lock.status = Status.done
                 end_message = (
@@ -1515,6 +1518,7 @@ async def step_solve(
                     camel_task = new_camel_task
 
                 # Now trigger end of previous task using stored result
+                await clear_turn_backups(options, task_lock)
                 yield sse_json("end", old_task_result)
 
                 # Always yield new_task_state first - this is not optional
@@ -2072,6 +2076,8 @@ async def step_solve(
                     summary=getattr(task_lock, "summary_task_content", ""),
                 )
 
+                await clear_turn_backups(options, task_lock)
+
                 yield sse_json("end", final_result)
 
                 if workforce is not None:
@@ -2185,6 +2191,7 @@ async def step_solve(
                         " at stop action for project"
                         f" {options.project_id}"
                     )
+                await clear_turn_backups(options, task_lock)
                 finalize_task_lock_run_memory(
                     task_lock,
                     state="cancelled",

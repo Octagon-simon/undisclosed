@@ -1969,6 +1969,7 @@ const chatStore = (initial?: Partial<ChatStore>) =>
         memoryEnabled,
         keepBrowserWarm,
         showThinking,
+        clearBackupsAfterTurn,
         email,
         user_id,
       } = getAuthStore();
@@ -2528,6 +2529,7 @@ const chatStore = (initial?: Partial<ChatStore>) =>
               governance: { mode: governanceMode },
               memory: { enabled: memoryEnabled },
               thinking: { enabled: showThinking },
+              cleanup: { clear_backups: clearBackupsAfterTurn },
             },
             language: systemLanguage,
             allow_local_system: true,

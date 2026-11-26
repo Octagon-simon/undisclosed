@@ -15,6 +15,7 @@
 
 """File system utilities with robust path handling and edge-case safety."""
 
+import asyncio
 import logging
 import os
 import platform
@@ -25,7 +26,7 @@ from app.component.environment import env
 from app.exception.exception import PathEscapesBaseError
 from app.model.chat import Chat
 from app.run_context import get_current_run_context
-from app.utils.scratch_files import SCRATCH_FILE_SUFFIXES
+from app.utils.scratch_files import SCRATCH_FILE_SUFFIXES, reap_backups
 
 logger = logging.getLogger("file_utils")
 
@@ -374,3 +375,22 @@ def get_working_directory(options: Chat, task_lock=None) -> str:
         raw = Path(env("file_save_path", options.file_save_path()))
 
     return normalize_working_path(raw)
+
+
+async def clear_turn_backups(options: Chat, task_lock=None) -> int:
+    """
+    Sweep the agent's timestamped `.bak` copies when the user opted in
+    (`toolkit_config.cleanup.clear_backups`) and return how many went.
+
+    Off by default, in which case this costs one dict lookup. The walk runs off
+    the event loop and covers the whole workspace, so backups left by earlier
+    turns go too.
+    """
+    cfg = (getattr(options, "toolkit_config", None) or {}).get("cleanup")
+    if not (isinstance(cfg, dict) and cfg.get("clear_backups")):
+        return 0
+    root = get_working_directory(options, task_lock)
+    removed = await asyncio.to_thread(reap_backups, root)
+    if removed:
+        logger.info("cleanup: removed %d backup(s) under %s", removed, root)
+    return removed
