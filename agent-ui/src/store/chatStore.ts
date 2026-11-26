@@ -1349,6 +1349,8 @@ const ttftTracking: Record<
   string,
   { confirmedAt: number; firstTokenLogged: boolean }
 > = {};
+//one send->first-token line per turn, keyed by the user message it started from
+const ttftSubmitLogged: Record<string, string> = {};
 
 // Track which executionIds have already been reported to prevent duplicate updates
 const reportedExecutionIds = new Set<string>();
@@ -3112,11 +3114,23 @@ const chatStore = (initial?: Partial<ChatStore>) =>
           } = getCurrentChatStore();
 
           currentTaskId = getCurrentTaskId();
+          const logSubmitToFirstToken = (taskId: string, label: string) => {
+            const messages = getCurrentChatStore().tasks[taskId]?.messages ?? [];
+            const lastUser = messages.findLast((m) => m.role === 'user');
+            const sentAt = Date.parse(lastUser?.createdAt ?? '');
+            if (!lastUser || !Number.isFinite(sentAt)) return;
+            if (ttftSubmitLogged[taskId] === lastUser.id) return;
+            ttftSubmitLogged[taskId] = lastUser.id;
+            console.log(
+              `[TTFT] submit -> first ${label}: ${Math.round(Date.now() - sentAt)}ms - task ${taskId}`
+            );
+          };
           // if (tasks[currentTaskId].status === ChatTaskStatus.FINISHED) return
           if (agentMessages.step === AgentStep.DECOMPOSE_TEXT) {
             const { content } = agentMessages.data;
             const text = content;
             const currentId = getCurrentTaskId();
+            logSubmitToFirstToken(currentId, 'plan text');
 
             // Log TTFT (Time to First Token) on first decompose_text event
             if (
@@ -3671,7 +3685,10 @@ const chatStore = (initial?: Partial<ChatStore>) =>
               len: delta.length,
               sample: delta.slice(0, 40),
             });
-            if (delta) appendLiveReasoning(currentTaskId, delta);
+            if (delta) {
+              appendLiveReasoning(currentTaskId, delta);
+              logSubmitToFirstToken(currentTaskId, 'token');
+            }
             return;
           }
 
