@@ -28,7 +28,7 @@ from fastapi import Request
 
 from app.agent.factory.single_agent import single_agent
 from app.agent.tool_rag import (
-    reconcile_agent_tools,
+    reconcile_agent_tools_async,
     reconcile_agent_tools_routed,
 )
 from app.agent.toolkit.governance_toolkit import (
@@ -194,7 +194,10 @@ def _apply_model_override(options: Chat, payload: ImprovePayload) -> bool:
 def _memory_enabled(options: Chat) -> bool:
     """Whether semantic memory is on for this run (toolkit_config.memory.enabled,
     default True) — mirrors how governance mode is read from toolkit_config."""
-    cfg = (options.toolkit_config or {}).get("memory")
+    #read off the attribute defensively: the switch is consulted before the
+    #turn's prompt is built, and an options object without the field must not
+    #kill the turn
+    cfg = (getattr(options, "toolkit_config", None) or {}).get("memory")
     if isinstance(cfg, dict) and "enabled" in cfg:
         return bool(cfg["enabled"])
     return True
@@ -240,14 +243,35 @@ def _build_single_agent_context(
         record_turn_rules(task_lock, current_user_prompt)
     except Exception:  # noqa: BLE001 - memory must never break the turn
         pass
+    return _read_single_agent_context(
+        task_lock,
+        project_context,
+        current_user_prompt=current_user_prompt,
+        memory_enabled=memory_enabled,
+    )
 
+
+def _read_single_agent_context(
+    task_lock: TaskLock,
+    project_context: str | None = None,
+    current_user_prompt: str = "",
+    memory_enabled: bool = True,
+    include_semantic: bool = True,
+) -> str:
+    """Read-only build of the turn's background context.
+
+    Split from `_build_single_agent_context` (which also WRITES standing rules)
+    so the capability router can see the same background without triggering a
+    second rules write. `include_semantic=False` skips the vector recall the
+    router does not need.
+    """
     # 1. Durable cross-restart context from LocalMemoryStore (M4 path).
     durable = build_durable_context_for_task_lock(
         task_lock,
         mode="single_agent",
         current_user_prompt=current_user_prompt,
         token_budget=_MEMORY_TOKEN_BUDGET,
-        include_semantic=memory_enabled,
+        include_semantic=memory_enabled and include_semantic,
     )
     if durable:
         return durable + "\n\n"
@@ -300,6 +324,27 @@ def _build_single_agent_context(
     )
 
 
+_ROUTER_CONTEXT_CHARS = 1500
+
+
+def _router_context_snippet(
+    context: str, max_chars: int = _ROUTER_CONTEXT_CHARS
+) -> str:
+    """Tail of the turn context, for the capability router.
+
+    The router needs what the message refers to, not the full prompt: recent
+    turns sit at the end, so the tail is the part worth spending tokens on.
+    """
+    text = (context or "").strip()
+    if len(text) <= max_chars:
+        return text
+    tail = text[-max_chars:]
+    newline = tail.find("\n")
+    if 0 <= newline < 200:
+        tail = tail[newline + 1:]
+    return "(earlier context truncated)\n" + tail.strip()
+
+
 def _finalize_memory_for_turn(
     task_lock: TaskLock,
     *,
@@ -346,6 +391,7 @@ def _build_single_agent_prompt(
     memory_enabled: bool = True,
     is_fresh_agent: bool = True,
     active_editor: dict | None = None,
+    prebuilt_context: str | None = None,
 ) -> tuple[str, str]:
     """Return (clean_user_prompt, background_context).
 
@@ -354,9 +400,12 @@ def _build_single_agent_prompt(
     exactly what the user typed. The background context (recalled facts + earlier
     turns, only for a fresh agent) is returned separately; the caller injects it
     as a SYSTEM memory record so it stays background instead of competing with
-    the current message.
+    the current message. `prebuilt_context` lets the caller read that context
+    once and share it with the tool router.
     """
-    if is_fresh_agent:
+    if prebuilt_context is not None:
+        context = prebuilt_context
+    elif is_fresh_agent:
         context = _build_single_agent_context(
             task_lock,
             project_context,
@@ -1170,6 +1219,26 @@ async def single_agent_solve(
         # Every turn is now effectively fresh, so the compact background context
         # is rebuilt and injected as a system record each time.
         is_fresh_agent = True
+        memory_enabled = _memory_enabled(options)
+        # Standing rules stated in THIS message are persisted before any context
+        # is read, so they apply to the turn that stated them (the router reads
+        # the same context below).
+        try:
+            record_turn_rules(task_lock, question)
+        except Exception:  # noqa: BLE001 - memory must never break the turn
+            pass
+        # One read-only context build per turn, shared by the tool router and
+        # the prompt, instead of two durable-memory reads.
+        turn_context = (
+            _read_single_agent_context(
+                task_lock,
+                project_context,
+                current_user_prompt=question,
+                memory_enabled=memory_enabled,
+            )
+            if is_fresh_agent
+            else ""
+        )
         # Tool RAG: re-select the tools exposed to the model for THIS turn's
         # message (core + top-K relevant), so a topic shift on a follow-up gets
         # the right tools and we never carry the whole catalog on every step.
@@ -1190,9 +1259,12 @@ async def single_agent_solve(
                     selector,
                     getattr(turn_agent, "model_backend", None),
                     question,
+                    context=_router_context_snippet(turn_context),
                 )
             else:
-                reconcile_agent_tools(turn_agent, selector, question)
+                await reconcile_agent_tools_async(
+                    turn_agent, selector, question
+                )
 
         # Collapse images from PRIOR turns to a text description before this
         # turn runs, so we never re-send old image bytes to the model. This
@@ -1243,7 +1315,6 @@ async def single_agent_solve(
             options.model_platform, options.model_type
         )
         #the switch can flip between turns; writes read it off the run context
-        memory_enabled = _memory_enabled(options)
         turn_run_context = getattr(task_lock, "run_context", None)
         if (
             turn_run_context is not None
@@ -1261,6 +1332,7 @@ async def single_agent_solve(
             memory_enabled=memory_enabled,
             is_fresh_agent=is_fresh_agent,
             active_editor=options.active_editor,
+            prebuilt_context=turn_context,
         )
         # Inject recalled facts + earlier turns as a SYSTEM memory record so it
         # stays BACKGROUND: it never leaks into the UI (the user message is just

@@ -271,6 +271,47 @@ def _tag_tools(
             pass
 
 
+def _mcp_capability_name(server: str) -> str:
+    return f"MCP:{server}"
+
+
+def _mcp_tools_by_server(
+    toolkit: MCPToolkit, mcp_config: dict[str, Any]
+) -> dict[str, list[Any]]:
+    """Group one MCPToolkit's tools by the server that serves them.
+
+    Keeps the single connect() and CAMEL's cross-client dedupe, and gives
+    tool-RAG a per-server capability name instead of one "MCPToolkit" blob.
+    """
+    servers = list((mcp_config.get("mcpServers") or {}).keys())
+    owner: dict[str, int] = {}
+    for index, client in enumerate(getattr(toolkit, "clients", None) or []):
+        try:
+            names = [tool.get_function_name() for tool in client.get_tools()]
+        except Exception:
+            logger.debug(
+                "MCP client %d tool listing failed", index, exc_info=True
+            )
+            continue
+        for name in names:
+            owner.setdefault(name, index)
+
+    grouped: dict[str, list[Any]] = {}
+    for tool in toolkit.get_tools():
+        try:
+            name = tool.get_function_name()
+        except Exception:
+            name = ""
+        index = owner.get(name)
+        server = (
+            servers[index]
+            if index is not None and index < len(servers)
+            else "MCPToolkit"
+        )
+        grouped.setdefault(_mcp_capability_name(server), []).append(tool)
+    return grouped
+
+
 def _get_browser_port(browser: dict) -> int:
     raw_port = browser.get("port")
     if raw_port is not None:
@@ -1141,7 +1182,10 @@ async def assemble_single_agent_toolkits(
             except Exception:
                 logger.error("Failed to connect MCPToolkit", exc_info=True)
             else:
-                assembly.add_tools(toolkit.get_tools(), "MCPToolkit")
+                for capability, server_tools in _mcp_tools_by_server(
+                    toolkit, mcp_config
+                ).items():
+                    assembly.add_tools(server_tools, capability)
 
     if _enabled(config, "agent") and can_delegate:
         toolkit = DepthLimitedAgentToolkit(

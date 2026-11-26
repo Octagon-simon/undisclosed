@@ -190,6 +190,9 @@ async def single_agent(
                 # message needs before the first model call, so we never build
                 # the agent with the whole catalog.
                 initial_tools = tool_rag_selector.select_tools("")
+                # build the embedding index while the turn is still assembling
+                # (it used to be built in the constructor, on the event loop)
+                tool_rag_selector.start_warmup()
                 logger.info(
                     "Tool-RAG: agent starts with %d core tools (of %d); "
                     "per-turn router selects the rest",
