@@ -405,3 +405,6 @@ def test_bundled_reverse_engineer_skill_explains_connector_setup():
     assert '"rea-agents@latest"' in skill_md
     assert '"mcp"' in skill_md
     assert "Add custom" in skill_md
+    #npx ignores engines, so the body has to carry the Node floor itself.
+    assert "node -v" in skill_md
+    assert "22.23.4" in skill_md

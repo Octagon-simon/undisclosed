@@ -21,7 +21,15 @@ server, install analysis engines, or add tools to an already-running agent.
 ### Add the connector in this app
 
 This app is not one of REA's `--client` targets, so `rea setup` cannot register
-it. The user adds the connector once. Ask them to open **Connectors**, choose
+it. Check the runtime first: REA accepts Node 22.23.4+, 24.22.1+ or 26.12.1+,
+and `npx` does not enforce that range, so an older Node dies at startup with
+"REA requires Node.js ..." and no tools ever appear. Run `node -v`; if it is
+below the range, have the user install a matching version and relaunch the app
+so the brain inherits the new PATH, before adding the connector. If they cannot
+change Node, `rea-agents@6.7.0` still accepts Node 22.19+ and 24.11+; it lags
+the current tool set, so prefer the newest release the runtime allows.
+
+The user adds the connector once. Ask them to open **Connectors**, choose
 **Add custom**, keep the **Local** tab, and paste:
 
 ```json
