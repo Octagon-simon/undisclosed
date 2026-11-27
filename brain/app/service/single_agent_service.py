@@ -90,6 +90,13 @@ from app.utils.vision_backend import vision_backend_for
 
 logger = logging.getLogger("single_agent_service")
 
+# shown instead of committing an empty answer, which reads as a silent stop.
+_EMPTY_ANSWER_NOTICE = (
+    "I finished this turn without writing a final summary, so there is no "
+    "report to show. The tool activity above is what actually ran. Ask me to "
+    "continue if the task is still unfinished."
+)
+
 
 def _fire_hook(coro) -> None:
     """Schedule a hook emitter without letting it fail or delay the loop.
@@ -1578,6 +1585,9 @@ async def single_agent_solve(
                 len(_tool_records),
                 extra={"task_id": task_id, "turn_end": "recovered"},
             )
+        # Never commit an empty answer: that is what a silent "stopped" turn is.
+        if not content.strip():
+            content = _EMPTY_ANSWER_NOTICE
         # Turn is done: stop the long-task fallback timer if it's still pending
         # (short / no-tool turns never reach it → no ack). A tool-using turn has
         # already fired the ack via on_first_tool_call above.

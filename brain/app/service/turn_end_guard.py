@@ -581,6 +581,9 @@ def _open_obligations(state: TurnEndState) -> list[str]:
             reasons.append("action_not_taken")
     if state.announce_continue:
         reasons.append("announce_and_stop")
+    # An empty answer is never a valid commit: the user sees nothing at all.
+    if not state.answer.strip() and (state.tool_rounds or state.wants_work):
+        reasons.append("no_answer")
     return reasons
 
 
@@ -617,6 +620,8 @@ def evaluate_turn_end(
         nudge = _NUDGE_COMPLETION
     elif "action_not_taken" in reasons:
         nudge = _NUDGE_ACTION
+    elif "no_answer" in reasons:
+        nudge = _NUDGE_REPORT
     else:
         nudge = _NUDGE_ANNOUNCE
     return TurnEndDecision(continue_turn=True, reason=reasons[0], nudge=nudge)

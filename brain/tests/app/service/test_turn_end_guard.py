@@ -236,6 +236,19 @@ class TestEvaluateTurnEnd:
         assert decision.continue_turn
         assert "Report now" in decision.nudge
 
+    def test_empty_answer_after_tools_forces_a_report(self) -> None:
+        # a completed step with no text commits "" and looks like a silent stop.
+        decision = evaluate_turn_end(self._state(answer="", tool_rounds=12))
+        assert decision.continue_turn
+        assert decision.reason == "no_answer"
+        assert "Report now" in decision.nudge
+
+    def test_empty_answer_to_chat_is_accepted(self) -> None:
+        decision = evaluate_turn_end(
+            self._state(question="thanks", answer="", tool_rounds=0)
+        )
+        assert not decision.continue_turn
+
     def test_outstanding_reasons_excludes_the_preamble_signal(self) -> None:
         state = self._state(announce_continue=True, todo_open=True)
         assert outstanding_reasons(state) == ("todo_open",)
