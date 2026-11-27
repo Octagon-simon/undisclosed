@@ -1,4 +1,5 @@
 # ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+# Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
@@ -44,6 +45,10 @@ from app.hooks.emitters import (
     emit_permission_resolved,
 )
 from app.hooks.events import HookEvent
+from app.service.slack_approval import (
+    forget_slack_approval,
+    notify_slack_approval,
+)
 from app.service.task import (
     ActionApprovalRequestData,
     ActionApprovalResolvedData,
@@ -165,7 +170,24 @@ class ApprovalManager:
                 approval_id,
             )
 
-        # 3. Bound the wait.
+        # 3. Mirror the prompt into Slack: a user away from the app can decide
+        #    by replying `approve <id>` / `deny <id>` in that thread.
+        project_id = getattr(self._task_lock, "project_id", None) or getattr(
+            self._task_lock, "id", None
+        )
+        _schedule_async_task(
+            notify_slack_approval(
+                approval_id=approval_id,
+                manager=self,
+                project_id=project_id,
+                tool_name=tool_name,
+                detail=detail,
+                working_directory=working_directory,
+                timeout_s=self._timeout_s,
+            )
+        )
+
+        # 4. Bound the wait.
         handle = loop.call_later(
             self._timeout_s, self._on_timeout, approval_id
         )
@@ -213,6 +235,7 @@ class ApprovalManager:
         if entry is None:
             return False
         self._clear_timeout_entry(entry)
+        forget_slack_approval(approval_id)
 
         applied: list[str] = []
         if normalized == "approved" and allow_scopes is not None:
@@ -262,6 +285,7 @@ class ApprovalManager:
         for approval_id, entry in list(self._pending.items()):
             self._pending.pop(approval_id, None)
             self._clear_timeout_entry(entry)
+            forget_slack_approval(approval_id)
             cancelled = entry.future.cancel()
             if cancelled:
                 count += 1
@@ -289,6 +313,7 @@ class ApprovalManager:
         entry = self._pending.pop(approval_id, None)
         if entry is None:
             return
+        forget_slack_approval(approval_id)
         _schedule_async_task(
             emit_permission_resolved(
                 HookEvent.permission_timeout,

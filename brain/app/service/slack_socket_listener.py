@@ -116,6 +116,18 @@ async def _on_request(client: "SocketModeClient", req: Any) -> None:
 
         channel_id = event.get("channel")
 
+        # An approval decision wakes the blocked tool call; it must not also
+        # spawn a normal run for the same message.
+        from app.service.slack_approval import handle_decision_reply
+
+        if await handle_decision_reply(event, channel_id=channel_id):
+            logger.info(
+                "slack approval decision handled channel=%s user=%s",
+                channel_id,
+                event.get("user"),
+            )
+            return
+
         # Imported here (not at module import) to avoid an import cycle:
         # trigger_controller imports nothing from this module, but keeping the
         # dependency local makes startup order irrelevant.

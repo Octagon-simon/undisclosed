@@ -485,6 +485,31 @@ def resolve_slack_thread_link(
     return dict(link) if isinstance(link, dict) else None
 
 
+def slack_thread_for_project(project_id: str | None) -> dict[str, Any] | None:
+    """Newest Slack thread linked to ``project_id``, or None.
+
+    Reverse of ``resolve_slack_thread_link``. It is the out-of-band reply target
+    for prompts raised by a run (approvals) that must reach the user away from
+    the app. Best-effort: an unlinked conversation simply has no target.
+    """
+    if not project_id:
+        return None
+    try:
+        threads = store.load().get("slack_threads") or {}
+    except Exception:
+        logger.debug("slack thread reverse lookup failed", exc_info=True)
+        return None
+    mine = [
+        entry
+        for entry in threads.values()
+        if isinstance(entry, dict) and entry.get("project_id") == project_id
+    ]
+    if not mine:
+        return None
+    newest = max(mine, key=lambda entry: str(entry.get("updated_at") or ""))
+    return dict(newest)
+
+
 async def _ws_send_all(payload: dict[str, Any], clients: list[WebSocket]) -> None:
     for client in clients:
         try:

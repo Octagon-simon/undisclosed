@@ -86,3 +86,5 @@ brain/tests/app/memory/test_hybrid_vector.py
 brain/tests/app/memory/test_hybrid_vector_live.py
 brain/tests/app/memory/test_memory_regression_scenarios.py
 brain/tests/app/memory/test_rolling_summary.py
+brain/app/service/slack_approval.py
+brain/tests/app/service/test_slack_approval.py

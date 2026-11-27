@@ -1,4 +1,5 @@
 # ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+# Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
@@ -58,6 +59,10 @@ def _patch_emitters(monkeypatch):
     )
     monkeypatch.setattr(
         "app.service.approval_manager.emit_permission_resolved", resolved
+    )
+    # the manager also mirrors the prompt into Slack; tests must not post
+    monkeypatch.setattr(
+        "app.service.approval_manager.notify_slack_approval", AsyncMock()
     )
     return requested, resolved
 
