@@ -61,6 +61,15 @@ from app.utils.tool_call_repair import (
 # Logger for agent tracking
 logger = logging.getLogger("agent")
 
+# Provider-reported cached-input fields, in every shape the drivers use.
+_CACHE_USAGE_KEYS = (
+    "prompt_tokens_details",
+    "prompt_cache_hit_tokens",
+    "cache_read_input_tokens",
+    "cached_content_token_count",
+    "cached_tokens",
+)
+
 
 class _MalformedToolCallArgs(Exception):
     """Internal signal: the model returned a tool call whose `arguments` were
@@ -227,6 +236,21 @@ class ListenChatAgent(ChatAgent):
 
     process_task_id: str = ""
 
+    def _update_token_usage_tracker(
+        self, tracker: dict[str, Any], usage_dict: dict[str, Any]
+    ) -> None:
+        """Carry cache fields into the streamed per-request tracker.
+
+        Streaming builds a flat int tracker from each chunk before
+        `_build_request_usage_payload` runs, so the provider's cache fields
+        are gone by then unless they are copied here too.
+        """
+        super()._update_token_usage_tracker(tracker, usage_dict)
+        for key in _CACHE_USAGE_KEYS:
+            value = usage_dict.get(key)
+            if value is not None:
+                tracker[key] = value
+
     def _build_request_usage_payload(
         self,
         usage_dict: dict[str, Any],
@@ -254,13 +278,7 @@ class ListenChatAgent(ChatAgent):
         usage = usage_dict or {}
         # Preserve the raw cache-related fields (whichever shape the driver
         # produced) so `_cached_tokens()` in `_on_request_usage` can see them.
-        for key in (
-            "prompt_tokens_details",
-            "prompt_cache_hit_tokens",
-            "cache_read_input_tokens",
-            "cached_content_token_count",
-            "cached_tokens",
-        ):
+        for key in _CACHE_USAGE_KEYS:
             value = usage.get(key)
             if value is not None:
                 request_usage[key] = value

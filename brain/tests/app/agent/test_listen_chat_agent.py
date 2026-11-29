@@ -690,6 +690,25 @@ class TestListenChatAgent:
             assert "not executed" in message.result["error"]
             assert role == OpenAIBackendRole.FUNCTION
 
+    def test_streamed_cache_tokens_reach_request_usage(self):
+        """deepseek's streamed cache fields must survive the flat tracker."""
+        agent = object.__new__(ListenChatAgent)
+        agent.agent_id = "cache-probe"
+        tracker = agent._create_token_usage_tracker()
+        agent._update_token_usage_tracker(
+            tracker,
+            {
+                "prompt_tokens": 2080,
+                "completion_tokens": 8,
+                "total_tokens": 2088,
+                "prompt_tokens_details": {"cached_tokens": 1920},
+                "prompt_cache_hit_tokens": 1920,
+                "prompt_cache_miss_tokens": 160,
+            },
+        )
+        payload = agent._build_request_usage_payload(tracker, {}, 1, "resp")
+        assert agent._cached_tokens(payload["request_usage"]) == 1920
+
 
 @pytest.mark.model_backend
 class TestAgentWithLLM:
