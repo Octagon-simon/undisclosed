@@ -24,6 +24,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from camel.toolkits import FunctionTool
 from camel.toolkits.terminal_toolkit import (
     TerminalToolkit as BaseTerminalToolkit,
 )
@@ -54,6 +55,10 @@ DEFAULT_BLOCKING_TIMEOUT = 10.0
 STARTED_MESSAGE_TAIL = 4_000
 # keep a single result from flooding the model context
 MAX_RESULT_CHARS = 100_000
+
+# write_to_file is the safe path (license headers, backups, overlay), so the
+# duplicate shell writer only costs schema tokens on every turn
+_DISABLED_TOOLS: frozenset[str] = frozenset({"shell_write_content_to_file"})
 
 
 def get_terminal_base_venv_path() -> str:
@@ -796,3 +801,10 @@ class TerminalToolkit(BaseTerminalToolkit, AbstractToolkit):
         if cls._thread_pool:
             cls._thread_pool.shutdown(wait=True)
             cls._thread_pool = None
+
+    def get_tools(self) -> list[FunctionTool]:
+        return [
+            tool
+            for tool in super().get_tools()
+            if tool.get_function_name() not in _DISABLED_TOOLS
+        ]

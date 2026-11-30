@@ -32,6 +32,11 @@ def toolkit(tmp_path: Path) -> Iterator[FileToolkit]:
         task_locks.pop(api_task_id, None)
 
 
+def test_jupyter_editing_is_not_exposed(toolkit: FileToolkit) -> None:
+    names = {tool.get_function_name() for tool in toolkit.get_tools()}
+    assert "notebook_edit_cell" not in names
+
+
 def test_backup_is_enabled_by_default(toolkit: FileToolkit, tmp_path: Path) -> None:
     assert toolkit.backup_enabled is True
 

@@ -1,4 +1,5 @@
 # ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+# Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
@@ -49,6 +50,11 @@ class TestTerminalToolkit:
                 )
             else:
                 raise  # Re-raise if it's a different RuntimeError
+
+    def test_shell_file_writer_is_not_exposed(self):
+        toolkit = TerminalToolkit("test_api_task_123", clone_current_env=False)
+        names = {tool.get_function_name() for tool in toolkit.get_tools()}
+        assert "shell_write_content_to_file" not in names
 
     def test_multiple_calls_no_runtime_error(self):
         """Test that multiple calls don't raise RuntimeError."""

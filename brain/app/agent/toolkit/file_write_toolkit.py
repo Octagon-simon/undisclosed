@@ -1,4 +1,5 @@
 # ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+# Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
@@ -109,6 +110,10 @@ _DEFAULT_READ_LINES: int = 2000
 _MAX_READ_LINES: int = 5000
 _MAX_READ_CHARS: int = 400_000
 _MAX_LINE_CHARS: int = 5_000
+
+#jupyter editing is out of scope for this product's agents; the File toolkit is
+#always on, so its schema is paid on every turn
+_DISABLED_TOOLS: frozenset[str] = frozenset({"notebook_edit_cell"})
 
 
 @dataclass(frozen=True)
@@ -898,8 +903,13 @@ class FileToolkit(BaseFileToolkit, AbstractToolkit):
         )
 
     def get_tools(self) -> list[FunctionTool]:
+        base = [
+            tool
+            for tool in super().get_tools()
+            if tool.get_function_name() not in _DISABLED_TOOLS
+        ]
         return [
-            *super().get_tools(),
+            *base,
             FunctionTool(self.delete_files),
             FunctionTool(self.list_backups),
             FunctionTool(self.restore_backup),
