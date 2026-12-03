@@ -36,6 +36,7 @@ import { getAuthStore } from './authStore';
 import {
   createChatStoreInstance,
   hasActiveSSEConnection,
+  hasLiveSessionStream,
   VanillaChatStore,
 } from './chatStore';
 import { usePageTabStore } from './pageTabStore';
@@ -320,22 +321,22 @@ interface ProjectStore {
   staleProjectIds: Set<string>;
   /**
    * Drop a project's runtime state (chatStores + nav lead) **without**
-   * removing its SpaceProjectMeta. Used by the stale-cache eviction path:
-   * we want the project to keep showing up in the sidebar and Spaces Hub,
-   * just with no in-memory state, so the next selection re-runs the
-   * history load. Distinct from `removeProject`, which also tears down
-   * the Space metadata and is intended for genuine project deletion.
+   * removing its SpaceProjectMeta. The project keeps showing up in the
+   * sidebar and Spaces Hub, just with no in-memory state, so the next
+   * selection re-runs the history load. Distinct from `removeProject`,
+   * which also tears down the Space metadata and is intended for genuine
+   * project deletion.
    */
   _evictProjectRuntime: (projectId: string) => void;
   /**
-   * If `activeProjectId` is currently in `staleProjectIds` and we are
-   * transitioning to a different project (or to null), evict the runtime
-   * state of the outgoing one. Call this immediately before any direct
-   * write to `activeProjectId` so all transition paths (`setActiveProject`,
-   * `createProject`, `replayProject`, `loadProjectFromHistory`) honour
-   * the stale-eviction contract.
+   * Evict the outgoing Project's runtime when we transition to a different
+   * project (or to null), so browsing history does not keep every visited
+   * transcript resident for the whole session. Call this immediately before
+   * any direct write to `activeProjectId` so all transition paths
+   * (`setActiveProject`, `createProject`, `replayProject`,
+   * `loadProjectFromHistory`) honour the eviction contract.
    */
-  _evictStaleOnTransition: (nextProjectId: string | null) => void;
+  _evictOnTransition: (nextProjectId: string | null) => void;
 
   // Project management
   /**
@@ -664,7 +665,7 @@ const projectStore = create<ProjectStore>()((set, get) => ({
     // overwrite activeProjectId — `setActiveProject` is bypassed here so
     // we must invoke the eviction contract ourselves.
     if (setActive) {
-      get()._evictStaleOnTransition(targetProjectId);
+      get()._evictOnTransition(targetProjectId);
     }
     set((state) => ({
       projects: {
@@ -679,11 +680,10 @@ const projectStore = create<ProjectStore>()((set, get) => ({
   },
 
   setActiveProject: (projectId: string | null) => {
-    // Stale-cache eviction: if the outgoing active project was a stale-
-    // hydrated entry, drop its runtime state so the next selection forces
-    // a fresh history load. Keeps the Space metadata intact so the
-    // project still shows up in the sidebar.
-    get()._evictStaleOnTransition(projectId);
+    // Drop the outgoing project's runtime so the next selection reloads
+    // it from history. Keeps the Space metadata intact so the project
+    // still shows up in the sidebar.
+    get()._evictOnTransition(projectId);
 
     if (!projectId) {
       set({ activeProjectId: null });
@@ -1112,28 +1112,39 @@ const projectStore = create<ProjectStore>()((set, get) => ({
     });
   },
 
-  _evictStaleOnTransition: (nextProjectId: string | null) => {
+  _evictOnTransition: (nextProjectId: string | null) => {
     const previousProjectId = get().activeProjectId;
+    if (!previousProjectId || previousProjectId === nextProjectId) {
+      return;
+    }
+    const outgoingProject = get().projects[previousProjectId];
+    // A project with no history id has no reload path: evicting it would
+    // drop the only copy of its transcript.
+    if (!outgoingProject?.metadata?.historyId) {
+      return;
+    }
+    // unconsumed trigger work lives only on the runtime project, so eviction
+    // would silently cancel a task that was never sent
     if (
-      !previousProjectId ||
-      previousProjectId === nextProjectId ||
-      !get().staleProjectIds.has(previousProjectId)
+      outgoingProject.queuedMessages?.some((message) => !message.consumed)
     ) {
       return;
     }
     // Never evict a project that still has a live run. Eviction drops the
     // runtime chat stores, so returning to the project rebuilds it from
     // history and replays the ongoing task id -- which aborts the live
-    // run's stream and kills the run on the backend. Keep the stale flag
-    // so the eviction simply happens on a later, safe transition.
-    const outgoingProject = get().projects[previousProjectId];
+    // run's stream and kills the run on the backend.
     const outgoingTaskIds = Object.values(
-      outgoingProject?.chatStores ?? {}
+      outgoingProject.chatStores ?? {}
     ).flatMap((chatStore) => Object.keys(chatStore.getState().tasks));
-    if (hasActiveSSEConnection(outgoingTaskIds)) {
+    // the project-keyed check also catches a reused session stream whose task
+    // id is no longer present in any chat store
+    if (
+      hasLiveSessionStream(previousProjectId) ||
+      hasActiveSSEConnection(outgoingTaskIds)
+    ) {
       return;
     }
-    // _evictProjectRuntime handles staleProjectIds cleanup itself.
     get()._evictProjectRuntime(previousProjectId);
   },
 
@@ -1260,7 +1271,7 @@ const projectStore = create<ProjectStore>()((set, get) => ({
 
     // For each taskId, create a chat store within the project and call replay
     (async () => {
-      get()._evictStaleOnTransition(replayProjectId);
+      get()._evictOnTransition(replayProjectId);
       set({ activeProjectId: replayProjectId });
       let cancelled = false;
       for (let index = 0; index < taskIds.length; index++) {
@@ -1362,11 +1373,11 @@ const projectStore = create<ProjectStore>()((set, get) => ({
       }
     );
 
-    // The createProject call above already runs the stale-eviction hook
+    // The createProject call above already runs the eviction hook
     // (setActive=true). Re-asserting here is a cheap no-op in the common
     // case but keeps the "every direct write to activeProjectId honours
     // the eviction contract" invariant readable at every write site.
-    get()._evictStaleOnTransition(loadProjectId);
+    get()._evictOnTransition(loadProjectId);
     set({ activeProjectId: loadProjectId });
     get().setHistoryLoadingProject(loadProjectId, true);
     console.log(

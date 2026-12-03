@@ -1,4 +1,5 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+// Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -259,7 +260,7 @@ function HeaderWin() {
         // The Home/Spaces hub is a project-independent surface and may
         // re-select the same project the user just left. Clearing
         // activeProjectId routes through `setActiveProject(null)`, which
-        // runs the stale-eviction hook on the outgoing project. Without
+        // runs the eviction hook on the outgoing project. Without
         // this, returning to a stale-marked project from the hub would
         // short-circuit on `setActiveProject(id)`'s same-id no-op and
         // keep serving the cached state for the rest of the session.

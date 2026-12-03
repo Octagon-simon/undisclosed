@@ -1,4 +1,5 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+// Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -17,9 +18,12 @@ import { getSessionPreviewSlice, usePageTabStore } from './pageTabStore';
 import { useProjectStore } from './projectStore';
 import { SPACE_SCHEMA_VERSION, useSpaceStore } from './spaceStore';
 
-const { hasActiveSSEConnectionMock } = vi.hoisted(() => ({
-  hasActiveSSEConnectionMock: vi.fn(),
-}));
+const { hasActiveSSEConnectionMock, hasLiveSessionStreamMock } = vi.hoisted(
+  () => ({
+    hasActiveSSEConnectionMock: vi.fn(),
+    hasLiveSessionStreamMock: vi.fn(),
+  })
+);
 
 vi.mock('@/service/spaceApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/service/spaceApi')>();
@@ -34,6 +38,7 @@ vi.mock('./chatStore', async (importOriginal) => {
   return {
     ...actual,
     hasActiveSSEConnection: hasActiveSSEConnectionMock,
+    hasLiveSessionStream: hasLiveSessionStreamMock,
   };
 });
 
@@ -41,6 +46,7 @@ describe('projectStore runtime shape', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     hasActiveSSEConnectionMock.mockReturnValue(false);
+    hasLiveSessionStreamMock.mockReturnValue(false);
     useProjectStore.setState({
       activeProjectId: null,
       projects: {},
@@ -177,42 +183,35 @@ describe('projectStore runtime shape', () => {
     });
   });
 
-  it('keeps stale project runtime while one of its tasks has an active SSE stream', () => {
+  it('keeps the outgoing project runtime while one of its tasks has an active SSE stream', () => {
     const projectId = useProjectStore
       .getState()
-      .createProject('Stale Project', undefined, 'project_stale_live');
+      .createProject('Live Project', undefined, 'project_stale_live');
 
     useProjectStore.getState().appendInitChatStore(projectId, 'task_live');
-    useProjectStore.setState({
-      staleProjectIds: new Set([projectId]),
-    });
+    useProjectStore.getState().setHistoryId(projectId, 'history_live');
     hasActiveSSEConnectionMock.mockImplementation((taskIds: string[]) =>
       taskIds.includes('task_live')
     );
 
-    useProjectStore.getState()._evictStaleOnTransition('project_next');
+    useProjectStore.getState()._evictOnTransition('project_next');
 
     expect(useProjectStore.getState().projects[projectId]).toBeDefined();
-    expect(useProjectStore.getState().staleProjectIds.has(projectId)).toBe(
-      true
-    );
     expect(hasActiveSSEConnectionMock).toHaveBeenCalledWith(
       expect.arrayContaining(['task_live'])
     );
   });
 
-  it('evicts a stale project runtime on a later transition after active SSE is gone', () => {
+  it('evicts the outgoing project runtime on transition once its SSE stream is gone', () => {
     const projectId = useProjectStore
       .getState()
-      .createProject('Stale Project', undefined, 'project_stale_safe');
+      .createProject('History Project', undefined, 'project_stale_safe');
 
     useProjectStore.getState().appendInitChatStore(projectId, 'task_finished');
-    useProjectStore.setState({
-      staleProjectIds: new Set([projectId]),
-    });
+    useProjectStore.getState().setHistoryId(projectId, 'history_safe');
     hasActiveSSEConnectionMock.mockReturnValue(false);
 
-    useProjectStore.getState()._evictStaleOnTransition('project_next');
+    useProjectStore.getState()._evictOnTransition('project_next');
 
     expect(useProjectStore.getState().projects[projectId]).toBeUndefined();
     expect(useProjectStore.getState().staleProjectIds.has(projectId)).toBe(
@@ -222,6 +221,49 @@ describe('projectStore runtime shape', () => {
     expect(hasActiveSSEConnectionMock).toHaveBeenCalledWith(
       expect.arrayContaining(['task_finished'])
     );
+  });
+
+  it('keeps a project runtime that has no history id, so it can still be reloaded nowhere else', () => {
+    const projectId = useProjectStore
+      .getState()
+      .createProject('Unsynced Project', undefined, 'project_no_history');
+
+    useProjectStore.getState().appendInitChatStore(projectId, 'task_local');
+
+    useProjectStore.getState()._evictOnTransition('project_next');
+
+    expect(useProjectStore.getState().projects[projectId]).toBeDefined();
+    expect(hasActiveSSEConnectionMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the outgoing project runtime while trigger work is still queued', () => {
+    const projectId = useProjectStore
+      .getState()
+      .createProject('Queued Project', undefined, 'project_queued');
+    useProjectStore.getState().setHistoryId(projectId, 'history_queued');
+    useProjectStore
+      .getState()
+      .addQueuedMessage(projectId, 'run this', [], undefined, 'exec_1');
+    hasActiveSSEConnectionMock.mockReturnValue(false);
+
+    useProjectStore.getState()._evictOnTransition('project_next');
+
+    expect(useProjectStore.getState().projects[projectId]).toBeDefined();
+    expect(hasActiveSSEConnectionMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the outgoing project runtime while a project-level session stream is live', () => {
+    const projectId = useProjectStore
+      .getState()
+      .createProject('Session Project', undefined, 'project_session_live');
+    useProjectStore.getState().setHistoryId(projectId, 'history_session_live');
+    hasLiveSessionStreamMock.mockReturnValue(true);
+    hasActiveSSEConnectionMock.mockReturnValue(false);
+
+    useProjectStore.getState()._evictOnTransition('project_next');
+
+    expect(useProjectStore.getState().projects[projectId]).toBeDefined();
+    expect(hasLiveSessionStreamMock).toHaveBeenCalledWith(projectId);
   });
 
   it('merges missing history into a background remote Project without stealing focus', async () => {
