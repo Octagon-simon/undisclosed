@@ -137,6 +137,7 @@ export function AgentMessageCard({
   return (
     <div
       key={id}
+      data-message-id={id}
       className={`rounded-xl py-3 flex w-full flex-col bg-transparent ${className || ''} overflow-hidden`}
     >
       {showAsError ? (

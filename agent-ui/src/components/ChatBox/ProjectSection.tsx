@@ -209,6 +209,10 @@ export const ProjectSection = React.forwardRef<
                 patch.createdAt = m.createdAt;
               if (m.selections?.length && !existing.selections?.length)
                 patch.selections = m.selections;
+              // search indexes the PERSISTED id; keep it as the scroll anchor
+              // even when the replay copy kept a freshly generated id
+              if (m.id && m.id !== existing.id && !existing.persistedId)
+                patch.persistedId = m.id;
               if (Object.keys(patch).length) {
                 merged[existingIdx] = { ...existing, ...patch };
                 changed = true;

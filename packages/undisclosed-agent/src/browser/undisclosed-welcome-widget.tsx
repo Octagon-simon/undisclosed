@@ -59,7 +59,7 @@ export class UndisclosedWelcomeWidget extends ReactWidget {
     const modShift = isMac() ? '⌘⇧' : 'Ctrl+Shift';
     return [
       {
-        label: 'Chat with Undisclosed',
+        label: 'Chat with Agent',
         keys: `${modShift}A`,
         commandId: 'undisclosed-agent.open',
       },

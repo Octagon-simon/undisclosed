@@ -27,6 +27,7 @@ here is real conversation data, not fabricated.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -39,6 +40,7 @@ from fastapi import APIRouter, Body, Query, HTTPException, Response
 from pydantic import BaseModel, Field, AliasChoices, field_validator
 
 from app.component.environment import default_env_path, env
+from app.service.conversation_search import search_conversations
 from app.utils.model_capabilities import model_capability_tags
 
 logger = logging.getLogger("chat_platform_controller")
@@ -454,6 +456,27 @@ async def grouped_history_project(project_id: str, include_tasks: bool = Query(T
     if not include_tasks:
         g["tasks"] = []
     return g
+
+
+@router.get("/chat/search")
+async def search_chat_history(
+    q: str = Query(..., min_length=1),
+    space_id: str | None = Query(None),
+    limit: int = Query(20, ge=1, le=50),
+):
+    """Search inside conversation messages, not just conversation titles."""
+    allowed: set[str] | None = None
+    if space_id and not _is_personal_space_id(space_id):
+        if not space_id.startswith("folder_"):
+            # unknown remote space id: this single-tenant brain owns nothing in it
+            return {"query": q, "results": []}
+        allowed = _folder_conversation_ids_for_space(space_id)
+
+    # the index does file IO and SQLite work; keep it off the event loop
+    results = await asyncio.to_thread(
+        search_conversations, q, allowed_chat_ids=allowed, limit=limit
+    )
+    return {"query": q, "results": results}
 
 
 @router.get("/chat/history/{history_id}")

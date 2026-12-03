@@ -21,12 +21,18 @@
  * derivation as the classic sidebar, so the two never drift.
  */
 
+import SearchInput from '@/components/Dashboard/SearchInput';
 import { ProjectNavList } from '@/components/ProjectPageSidebar/ProjectNavList';
 import {
   buildNavProjects,
   ensureProjectLoaded,
 } from '@/components/ProjectPageSidebar/projectNav';
 import { useProjectNavActions } from '@/components/ProjectPageSidebar/useProjectNavActions';
+import {
+  searchConversationMessages,
+  type ConversationSearchResult,
+} from '@/service/historyApi';
+import { useMessageScrollStore } from '@/store/chatScrollStore';
 import { useProjectRuntimeStore } from '@/store/projectRuntimeStore';
 import {
   getVisibleProjectMetasForSpace,
@@ -126,6 +132,10 @@ export default function AgentPanelHistory({
     });
   }, [projectsBySpaceId, activeSpaceId, lastVisitedProjectBySpace]);
 
+  const [searchQuery, setSearchQuery] = useState('');
+  const [deepResults, setDeepResults] = useState<ConversationSearchResult[]>([]);
+  const [resultsQuery, setResultsQuery] = useState('');
+
   const navProjects = useMemo(
     () =>
       buildNavProjects({
@@ -146,7 +156,76 @@ export default function AgentPanelHistory({
     ]
   );
 
-  const handleSelect = async (projectId: string) => {
+  const trimmedQuery = searchQuery.trim();
+  const titleQuery = trimmedQuery.toLowerCase();
+
+  // Titles filter instantly and locally; message bodies need the brain's index.
+  const deepSearchActive = trimmedQuery.length >= 2;
+  const searchPending = deepSearchActive && resultsQuery !== trimmedQuery;
+
+  useEffect(() => {
+    if (trimmedQuery.length < 2) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      if (cancelled) return;
+      const results = await searchConversationMessages(
+        trimmedQuery,
+        activeSpaceId
+      );
+      if (cancelled) return;
+      setDeepResults(results);
+      setResultsQuery(trimmedQuery);
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [trimmedQuery, activeSpaceId]);
+
+  const titleMatches = useMemo(
+    () =>
+      titleQuery
+        ? navProjects.filter((project) =>
+            project.title.toLowerCase().includes(titleQuery)
+          )
+        : navProjects,
+    [navProjects, titleQuery]
+  );
+
+  // Only conversations the panel can actually show are worth rendering, and a
+  // conversation that already has a message hit must not repeat as a title hit.
+  const messageResults = useMemo(() => {
+    const titleByProjectId = new Map(
+      navProjects.map((project) => [project.id, project.title])
+    );
+    const seen = new Set<string>();
+    if (!deepSearchActive || searchPending) return [];
+    return deepResults.flatMap((result) => {
+      const title = titleByProjectId.get(result.project_id);
+      if (!title || seen.has(result.project_id)) return [];
+      seen.add(result.project_id);
+      return [{ ...result, title }];
+    });
+  }, [deepResults, navProjects, deepSearchActive, searchPending]);
+
+  const titleOnlyMatches = useMemo(() => {
+    const matchedIds = new Set(
+      messageResults.map((result) => result.project_id)
+    );
+    return titleMatches.filter((project) => !matchedIds.has(project.id));
+  }, [titleMatches, messageResults]);
+
+  const hasSearchResults =
+    messageResults.length > 0 || titleOnlyMatches.length > 0;
+
+  const handleSelect = async (projectId: string, messageId?: string) => {
+    // remember the matched message so the transcript can scroll to it once the
+    // conversation has hydrated; a plain conversation pick clears any stale one
+    if (messageId) {
+      useMessageScrollStore.getState().request(projectId, messageId);
+    } else {
+      useMessageScrollStore.getState().clear();
+    }
     projectStore.setActiveProject(projectId);
     // Pin this conversation as the folder's last-visited so a later folder
     // switch resumes THIS exact conversation (not just the most recent one).
@@ -178,6 +257,18 @@ export default function AgentPanelHistory({
           {t('layout.refresh', 'Refresh')}
         </button>
       </div>
+      {navProjects.length > 0 ? (
+        <div className="px-3 pb-3">
+          <SearchInput
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder={t(
+              'layout.search-conversations',
+              'Search conversations...'
+            )}
+          />
+        </div>
+      ) : null}
       {navProjects.length === 0 ? (
         <div className="flex flex-1 items-center justify-center p-6 text-center">
           <div className="text-label-xs text-ds-text-neutral-subtle-default">
@@ -188,7 +279,7 @@ export default function AgentPanelHistory({
             .
           </div>
         </div>
-      ) : (
+      ) : !trimmedQuery ? (
         <ProjectNavList
           className="flex min-h-0 flex-1 flex-col"
           projects={navProjects}
@@ -201,8 +292,104 @@ export default function AgentPanelHistory({
           onNewProject={onNewProject}
           folded={false}
         />
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {searchPending ? (
+            <div className="flex items-center gap-1 px-3 pb-1 text-label-xs text-ds-text-neutral-subtle-default">
+              <Loader2 size={12} className="animate-spin" aria-hidden />
+              {t('layout.searching', 'Searching...')}
+            </div>
+          ) : null}
+          {!searchPending && !hasSearchResults ? (
+            <div className="flex flex-1 items-center justify-center p-6 text-center">
+              <div className="text-label-xs text-ds-text-neutral-subtle-default">
+                {t('layout.search-no-results')}
+              </div>
+            </div>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+              {messageResults.length > 0 ? (
+                <div className="mb-2">
+                  <div className="px-2 pb-1 pt-2 text-label-xs font-semibold uppercase tracking-wide text-ds-text-neutral-subtle-default">
+                    {t('layout.search-message-matches', 'Matching messages')}
+                  </div>
+                  {messageResults.map((result) => (
+                    <button
+                      key={result.project_id}
+                      type="button"
+                      onClick={() =>
+                        void handleSelect(
+                          result.project_id,
+                          result.matches[0]?.message_id
+                        )
+                      }
+                      className="w-full rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-[var(--theia-list-hoverBackground)] focus-visible:bg-[var(--theia-list-hoverBackground)]"
+                    >
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="min-w-0 truncate text-label-xs font-semibold text-ds-text-neutral-default-default">
+                          {result.title}
+                        </span>
+                        {result.match_count > 1 ? (
+                          <span className="shrink-0 text-label-xs text-ds-text-neutral-subtle-default">
+                            {result.match_count}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 line-clamp-2 break-words text-label-xs leading-relaxed text-ds-text-neutral-subtle-default">
+                        <HighlightedSnippet
+                          text={result.matches[0]?.snippet ?? ''}
+                        />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {titleOnlyMatches.length > 0 ? (
+                <div>
+                  <div className="px-2 pb-1 pt-2 text-label-xs font-semibold uppercase tracking-wide text-ds-text-neutral-subtle-default">
+                    {t('layout.search-title-matches', 'Matching titles')}
+                  </div>
+                  {titleOnlyMatches.map((project) => (
+                    <button
+                      key={project.id}
+                      type="button"
+                      onClick={() => void handleSelect(project.id)}
+                      className="w-full truncate rounded-md px-2 py-1.5 text-left text-label-xs font-semibold text-ds-text-neutral-default-default outline-none transition-colors hover:bg-[var(--theia-list-hoverBackground)] focus-visible:bg-[var(--theia-list-hoverBackground)]"
+                    >
+                      {project.title}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          )}
+        </div>
       )}
       {dialogs}
     </div>
   );
+}
+
+// the brain wraps matched terms in \u0002 / \u0003 so no markup has to be trusted
+function HighlightedSnippet({ text }: { text: string }) {
+  const parts: React.ReactNode[] = [];
+  let cursor = 0;
+  let open = text.indexOf('\u0002');
+  while (open !== -1) {
+    const close = text.indexOf('\u0003', open + 1);
+    if (close === -1) break;
+    if (open > cursor) parts.push(text.slice(cursor, open));
+    parts.push(
+      <mark
+        key={open}
+        className="bg-transparent font-semibold text-ds-text-neutral-default-default"
+      >
+        {text.slice(open + 1, close)}
+      </mark>
+    );
+    cursor = close + 1;
+    open = text.indexOf('\u0002', cursor);
+  }
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return <>{parts}</>;
 }

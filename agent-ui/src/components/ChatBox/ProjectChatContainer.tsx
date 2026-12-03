@@ -20,6 +20,7 @@ import useChatStoreAdapter from '@/hooks/useChatStoreAdapter';
 // live and folded views read identically. Delete `LiveReasoning` in a later
 // pass once we're sure nothing else needs it.
 import { ThinkingBlock } from './MessageItem/ThinkingBlock';
+import { useMessageScrollStore } from '@/store/chatScrollStore';
 import { usePageTabStore } from '@/store/pageTabStore';
 import { useProjectRuntimeStore } from '@/store/projectRuntimeStore';
 import { AnimatePresence } from 'framer-motion';
@@ -93,6 +94,23 @@ function QueuedFollowups({ projectId }: { projectId: string }) {
       ))}
     </div>
   );
+}
+
+const MESSAGE_SCROLL_TIMEOUT_MS = 8000;
+const MESSAGE_SCROLL_POLL_MS = 120;
+const MESSAGE_HIGHLIGHT_MS = 1600;
+
+/** Outline the matched message so the eye lands on it after the jump. */
+function flashMessageElement(el: HTMLElement) {
+  el.style.outline =
+    '2px solid var(--theia-focusBorder, var(--vscode-focusBorder, #4f8cff))';
+  el.style.outlineOffset = '4px';
+  el.style.borderRadius = '12px';
+  window.setTimeout(() => {
+    el.style.outline = '';
+    el.style.outlineOffset = '';
+    el.style.borderRadius = '';
+  }, MESSAGE_HIGHLIGHT_MS);
 }
 
 interface ProjectChatContainerProps {
@@ -177,6 +195,9 @@ export const ProjectChatContainer: React.FC<ProjectChatContainerProps> = ({
 
   // Scroll to bottom function
   const scrollToBottom = useCallback(() => {
+    // a History search hit owns the viewport until its message is located
+    const target = useMessageScrollStore.getState().target;
+    if (target && target.projectId === activeProjectId) return;
     if (!scrollContainerRef.current) return;
     setTimeout(() => {
       const root = scrollContainerRef.current;
@@ -186,7 +207,7 @@ export const ProjectChatContainer: React.FC<ProjectChatContainerProps> = ({
         behavior: 'smooth',
       });
     }, 100);
-  }, [scrollContainerRef]);
+  }, [scrollContainerRef, activeProjectId]);
 
   // Monitor for new user messages and auto-scroll
   useEffect(() => {
@@ -259,13 +280,55 @@ export const ProjectChatContainer: React.FC<ProjectChatContainerProps> = ({
     });
   }, [scrollContainerRef]);
 
-  // On open / project switch: (re)pin to bottom and do an initial jump.
+  // On open / project switch: (re)pin to bottom and do an initial jump. When
+  // the open came from a History search hit, land on the hit instead.
   useEffect(() => {
+    const target = useMessageScrollStore.getState().target;
+    if (target && target.projectId === activeProjectId) {
+      stickBottomProjectRef.current = null;
+      return;
+    }
     stickBottomProjectRef.current = activeProjectId ?? null;
     if (!activeProjectId) return;
     const timer = setTimeout(jumpToBottom, 60);
     return () => clearTimeout(timer);
   }, [activeProjectId, jumpToBottom]);
+
+  // Jump to the message a History search hit pointed at. Turns hydrate
+  // asynchronously, so poll for the anchor until it renders (or give up), and
+  // keep the bottom pin released so streaming does not yank the view away.
+  const pendingMessageScroll = useMessageScrollStore((s) => s.target);
+  useEffect(() => {
+    const target = pendingMessageScroll;
+    const root = scrollContainerRef.current;
+    if (!target || !root || target.projectId !== activeProjectId) return;
+    stickBottomProjectRef.current = null;
+    let timer: number | undefined;
+    const deadline = Date.now() + MESSAGE_SCROLL_TIMEOUT_MS;
+    const locate = () => {
+      const el = Array.from(
+        root.querySelectorAll<HTMLElement>('[data-message-id]')
+      ).find((node) => node.dataset.messageId === target.messageId);
+      if (el) {
+        el.scrollIntoView({ block: 'center', behavior: 'auto' });
+        flashMessageElement(el);
+        useMessageScrollStore.getState().clear();
+        return;
+      }
+      if (Date.now() >= deadline) {
+        // no anchor for this hit: fall back to the normal newest-message view
+        stickBottomProjectRef.current = activeProjectId ?? null;
+        jumpToBottom();
+        useMessageScrollStore.getState().clear();
+        return;
+      }
+      timer = window.setTimeout(locate, MESSAGE_SCROLL_POLL_MS);
+    };
+    timer = window.setTimeout(locate, MESSAGE_SCROLL_POLL_MS);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [pendingMessageScroll, activeProjectId, scrollContainerRef, jumpToBottom]);
 
   // Re-assert the bottom on any content change while still pinned. Subtree +
   // characterData covers new turns AND live token streaming; rAF coalesces

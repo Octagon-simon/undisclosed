@@ -628,6 +628,9 @@ export const UserQueryGroup: React.FC<UserQueryGroupProps> = ({
       {/* User query: always rendered as a regular component in the chat flow. */}
       {queryGroup.userMessage && (
         <motion.div
+          data-message-id={
+            queryGroup.userMessage.persistedId ?? queryGroup.userMessage.id
+          }
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3 }}

@@ -1,4 +1,5 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+// Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -12,7 +13,7 @@
 // limitations under the License.
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
 
-import { proxyFetchGet } from '@/api/http';
+import { proxyFetchGet, proxyFetchGetWithTimeout } from '@/api/http';
 import { HistoryTask, ProjectGroup } from '@/types/history';
 
 // Group tasks by project_id and add project-level metadata
@@ -173,4 +174,36 @@ export const flattenProjectTasks = (
   projects: ProjectGroup[]
 ): HistoryTask[] => {
   return projects.flatMap((project) => project.tasks);
+};
+
+export interface ConversationSearchMatch {
+  message_id: string;
+  role: 'user' | 'assistant';
+  created_at: string;
+  /** match text wrapped in \u0002 / \u0003 markers */
+  snippet: string;
+}
+
+export interface ConversationSearchResult {
+  project_id: string;
+  match_count: number;
+  matches: ConversationSearchMatch[];
+}
+
+/** Full-text search across message bodies, scoped to a space when given. */
+export const searchConversationMessages = async (
+  query: string,
+  spaceId?: string | null
+): Promise<ConversationSearchResult[]> => {
+  const params = new URLSearchParams({ q: query });
+  if (spaceId) params.set('space_id', spaceId);
+  try {
+    const res = (await proxyFetchGetWithTimeout(
+      `/api/v1/chat/search?${params.toString()}`
+    )) as { results?: ConversationSearchResult[] } | null;
+    return res?.results ?? [];
+  } catch (error) {
+    console.error('Failed to search conversation messages:', error);
+    return [];
+  }
 };
