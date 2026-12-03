@@ -17,6 +17,7 @@ import atexit
 import os
 import pathlib
 import signal
+import subprocess
 import sys
 import threading
 
@@ -69,10 +70,37 @@ _fallback_camel_log_dir = (
 _fallback_camel_log_dir.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("CAMEL_LOG_DIR", str(_fallback_camel_log_dir))
 
+def _git_source() -> str:
+    # ties a boot in .brain.log to the exact source tree, since branch switches
+    # under a running brain are otherwise invisible after the fact
+    try:
+        result = subprocess.run(
+            ["git", "status", "--porcelain=v2", "--branch"],
+            cwd=pathlib.Path(__file__).resolve().parent.parent,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown (no git checkout)"
+    oid = branch = "?"
+    dirty = False
+    for line in result.stdout.splitlines():
+        if line.startswith("# branch.oid "):
+            oid = line.removeprefix("# branch.oid ")[:7]
+        elif line.startswith("# branch.head "):
+            branch = line.removeprefix("# branch.head ")
+        elif line and not line.startswith("#"):
+            dirty = True
+    return f"{branch}@{oid}{' (dirty)' if dirty else ''}"
+
+
 app_logger = logging.getLogger("main")
 
 # Log application startup
 app_logger.info("Starting Undisclosed Multi-Agent System API")
+app_logger.info(f"Source: {_git_source()}")
 app_logger.info(f"Python encoding: {os.environ.get('PYTHONIOENCODING')}")
 app_logger.info(f"Environment: {os.environ.get('ENVIRONMENT', 'development')}")
 
