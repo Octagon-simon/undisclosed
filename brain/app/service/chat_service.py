@@ -559,7 +559,7 @@ async def step_solve(
         },
     )
 
-    if options.session_mode == "single-agent":
+    if options.session_mode in ("single-agent", "design"):
         async for chunk in single_agent_solve(
             options, request, task_lock, hands=hands, stream_id=stream_id
         ):

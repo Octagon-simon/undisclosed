@@ -1,4 +1,5 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+// Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -12,11 +13,83 @@
 // limitations under the License.
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
 
+import { WORKFORCE_MODE_ENABLED } from '@/lib/featureFlags';
 import {
   AgentStep,
+  SessionAgent,
   SessionMode,
+  SessionRunMode,
+  type SessionAgentType,
   type SessionModeType,
+  type SessionRunModeType,
 } from '@/types/constants';
+
+/**
+ * Workforce is build-gated. Design mode ships unconditionally, so only
+ * workforce collapses to the fallback when the flag is off.
+ */
+export function isSessionModeAvailable(mode: SessionModeType): boolean {
+  return mode !== SessionMode.WORKFORCE || WORKFORCE_MODE_ENABLED;
+}
+
+/** Coerce a stored/requested mode into one this build can actually run. */
+export function resolveSessionMode(
+  mode: SessionModeType | null | undefined,
+  fallback: SessionModeType = SessionMode.SINGLE_AGENT
+): SessionModeType {
+  if (!mode) return fallback;
+  return isSessionModeAvailable(mode) ? mode : fallback;
+}
+
+export function isSessionAgentAvailable(agent: SessionAgentType): boolean {
+  return agent !== SessionAgent.WORKFORCE || WORKFORCE_MODE_ENABLED;
+}
+
+/** Pick the agent to show, falling back to what the stored wire mode implies. */
+export function resolveSessionAgent(
+  agent: SessionAgentType | null | undefined,
+  sessionMode?: SessionModeType | null
+): SessionAgentType {
+  if (agent === SessionAgent.SINGLE_AGENT) return agent;
+  if (agent === SessionAgent.WORKFORCE) {
+    return isSessionAgentAvailable(agent)
+      ? agent
+      : SessionAgent.SINGLE_AGENT;
+  }
+  return sessionMode === SessionMode.WORKFORCE && WORKFORCE_MODE_ENABLED
+    ? SessionAgent.WORKFORCE
+    : SessionAgent.SINGLE_AGENT;
+}
+
+/** Design is a step; every other stored value means a normal build run. */
+export function resolveSessionRunMode(
+  sessionMode: SessionModeType | null | undefined
+): SessionRunModeType {
+  return sessionMode === SessionMode.DESIGN
+    ? SessionRunMode.DESIGN
+    : SessionRunMode.IMPLEMENT;
+}
+
+/** Fold the two independent controls back into the single wire value. */
+export function toSessionMode(
+  agent: SessionAgentType,
+  runMode: SessionRunModeType
+): SessionModeType {
+  if (runMode === SessionRunMode.DESIGN) return SessionMode.DESIGN;
+  return agent === SessionAgent.WORKFORCE && WORKFORCE_MODE_ENABLED
+    ? SessionMode.WORKFORCE
+    : SessionMode.SINGLE_AGENT;
+}
+
+/**
+ * Design sessions run one agent, so they share the single-agent visuals
+ * (work log, nav lead, plan-phase checks) rather than the workforce ones.
+ */
+export function runsSingleAgent(
+  mode: SessionModeType | null | undefined
+): boolean {
+  return mode === SessionMode.SINGLE_AGENT || mode === SessionMode.DESIGN;
+}
 
 type SessionModeAgent = {
   type?: string;

@@ -102,7 +102,7 @@ class Chat(BaseModel):
     # Direct server API base URL (for example http://localhost:3001/api/v1)
     # used by standalone Brain to sync replay steps without Electron env injection.
     server_url: str | None = None
-    session_mode: Literal["workforce", "single-agent"] = "workforce"
+    session_mode: Literal["workforce", "single-agent", "design"] = "workforce"
     toolkit_config: dict[str, Any] | None = None
     remote_sub_agent_config: RemoteSubAgentConfig | None = None
     # Durable Project context reconstructed from persisted runs after restart.

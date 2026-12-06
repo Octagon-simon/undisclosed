@@ -122,7 +122,7 @@ export enum ProjectType {
   REPLAY = 'replay',
 }
 
-export type ProjectMode = 'single-agent' | 'workforce';
+export type ProjectMode = 'single-agent' | 'workforce' | 'design';
 export type ProjectWorkdirMode =
   | 'worktree'
   | 'copy'
@@ -183,6 +183,11 @@ interface ProjectMetadata {
   historyDisplayName?: string;
   /** Per-Project model pin; reused by startTask for follow-up runs. */
   modelSelection?: ProjectModelSelection;
+  /**
+   * Chosen agent, stored separately from `mode`. `mode` only carries the wire
+   * value, so a design pass would otherwise forget a Workforce selection.
+   */
+  agent?: 'single-agent' | 'workforce';
   serverSynced?: boolean;
   autoCreatedPlaceholder?: boolean;
   remoteHistoryHydrationPending?: boolean;

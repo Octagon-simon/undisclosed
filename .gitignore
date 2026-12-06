@@ -134,3 +134,6 @@ apps/desktop/dist-rebuild/
 .scratch-theia-submission/
 .agent-tmp/
 knowledge-graph.json
+
+# local notes that hold secrets
+juice.txt

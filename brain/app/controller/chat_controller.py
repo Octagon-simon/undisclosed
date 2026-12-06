@@ -545,7 +545,7 @@ async def start_chat_stream(data: Chat, request: Request):
     if not is_resume:
         memory_mode = (
             "single_agent"
-            if data.session_mode == "single-agent"
+            if data.session_mode in ("single-agent", "design")
             else "workforce"
         )
         memory_space_source = (

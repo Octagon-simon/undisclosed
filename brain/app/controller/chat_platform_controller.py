@@ -957,6 +957,12 @@ def _config_info_map() -> dict[str, dict]:
             "env_vars": ["FIGMA_ACCESS_TOKEN"],
             "toolkit": "figma_toolkit",
         },
+        "Juice": {
+            # Matches the key JuiceToolkit.get_can_use_tools() gates on, so the
+            # Connectors UI can enable design mode without editing .env.
+            "env_vars": ["JUICE_API_KEY"],
+            "toolkit": "juice_toolkit",
+        },
         "File Write": {
             "env_vars": [],
             "toolkit": "file_write_toolkit",

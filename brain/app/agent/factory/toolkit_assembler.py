@@ -65,6 +65,7 @@ from app.agent.toolkit.governance_toolkit import (
 from app.agent.toolkit.human_toolkit import HumanToolkit
 from app.agent.toolkit.hybrid_browser_toolkit import HybridBrowserToolkit
 from app.agent.toolkit.iris_toolkit import IrisToolkit
+from app.agent.toolkit.juice_toolkit import JuiceToolkit
 from app.agent.toolkit.lark_toolkit import LarkToolkit
 from app.agent.toolkit.linkedin_toolkit import LinkedInToolkit
 from app.agent.toolkit.memory_toolkit import MemoryToolkit
@@ -966,6 +967,15 @@ async def assemble_single_agent_toolkits(
     if figma_tools:
         figma_tools = message_integration.register_functions(figma_tools)
         assembly.add_tools(figma_tools, FigmaToolkit.toolkit_name())
+
+    # Juice: brief in, one self-contained HTML design out. No-op unless a
+    # JUICE_API_KEY is configured.
+    juice_tools = JuiceToolkit.get_can_use_tools(
+        options.project_id, working_directory
+    )
+    if juice_tools:
+        juice_tools = message_integration.register_functions(juice_tools)
+        assembly.add_tools(juice_tools, JuiceToolkit.toolkit_name())
 
     # GitHub: REST API tools (issues + pull requests). No-op unless a
     # GITHUB_ACCESS_TOKEN is configured (get_can_use_tools returns []), so the

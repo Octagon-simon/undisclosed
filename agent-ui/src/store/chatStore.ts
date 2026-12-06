@@ -36,6 +36,7 @@ import {
 import type { AppHost } from '@/host/types';
 import { generateUniqueId, uploadLog } from '@/lib';
 import { feDebug } from '@/lib/debug';
+import { runsSingleAgent } from '@/lib/sessionMode';
 import { getConnectionConfig } from '@/store/connectionStore';
 import {
   classifyError,
@@ -4043,7 +4044,7 @@ const chatStore = (initial?: Partial<ChatStore>) =>
             if (
               assigneeAgentIndex === -1 &&
               (isSingleAgentEventName(agentMessages.data.agent_name) ||
-                tasks[currentTaskId].sessionMode === SessionMode.SINGLE_AGENT)
+                runsSingleAgent(tasks[currentTaskId].sessionMode))
             ) {
               assigneeAgentIndex = ensureSingleAgentAssignment(
                 taskAssigning,
@@ -4069,14 +4070,12 @@ const chatStore = (initial?: Partial<ChatStore>) =>
             // what the agent is actually doing.
             const isSingleAgentToolEvent =
               isSingleAgentEventName(agentMessages.data.agent_name) ||
-              tasks[currentTaskId].sessionMode === SessionMode.SINGLE_AGENT;
+              runsSingleAgent(tasks[currentTaskId].sessionMode);
             if (
               isSingleAgentToolEvent &&
               tasks[currentTaskId].status !== ChatTaskStatus.FINISHED
             ) {
-              if (
-                tasks[currentTaskId].sessionMode !== SessionMode.SINGLE_AGENT
-              ) {
+              if (!runsSingleAgent(tasks[currentTaskId].sessionMode)) {
                 setTaskSessionMode(currentTaskId, SessionMode.SINGLE_AGENT);
               }
               if (tasks[currentTaskId].taskTime === 0) {
@@ -4216,7 +4215,7 @@ const chatStore = (initial?: Partial<ChatStore>) =>
             if (
               assigneeAgentIndex === -1 &&
               (isSingleAgentEventName(agentMessages.data.agent_name) ||
-                tasks[currentTaskId].sessionMode === SessionMode.SINGLE_AGENT)
+                runsSingleAgent(tasks[currentTaskId].sessionMode))
             ) {
               assigneeAgentIndex = ensureSingleAgentAssignment(
                 taskAssigning,

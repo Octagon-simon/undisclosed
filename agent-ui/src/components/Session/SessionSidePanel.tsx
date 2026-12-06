@@ -1,4 +1,5 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+// Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -12,6 +13,7 @@
 // limitations under the License.
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
 
+import { DesignSidePanel } from '@/components/Session/Design/DesignSidePanel';
 import { SessionSidePanelHeader } from '@/components/Session/SessionSidePanelHeader';
 import { SingleAgentSidePanel } from '@/components/Session/SingleAgent/SingleAgentSidePanel';
 import { TurnTabs } from '@/components/Session/TurnTabs';
@@ -51,7 +53,9 @@ export function SessionSidePanel({
   const headerTitle =
     mode === SessionMode.WORKFORCE
       ? t('layout.aiWorkforce')
-      : t('layout.workspace-session-single-agent');
+      : mode === SessionMode.DESIGN
+        ? t('layout.design-panel-title', { defaultValue: 'Designs' })
+        : t('layout.workspace-session-single-agent');
 
   const expandFoldedTooltip =
     mode === SessionMode.WORKFORCE
@@ -99,6 +103,8 @@ export function SessionSidePanel({
             onToggleExpandedOverlay={onToggleExpandedOverlay}
             onCloseExpandedOverlay={onCloseExpandedOverlay}
           />
+        ) : mode === SessionMode.DESIGN ? (
+          <DesignSidePanel />
         ) : (
           <SingleAgentSidePanel />
         )}

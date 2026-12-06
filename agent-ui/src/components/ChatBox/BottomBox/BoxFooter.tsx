@@ -15,19 +15,22 @@
 
 import { ProjectModeToggle } from '@/components/Workspace/ProjectModeToggle';
 import { useIsCompactWidth } from '@/hooks/useIsCompactWidth';
-import type { SessionModeType } from '@/types/constants';
+import type { SessionAgentType, SessionRunModeType } from '@/types/constants';
 import { ModelSelect } from './ModelSelect';
 
 /**
- * Below this footer width the session mode control collapses to icon-only so
+ * Below this footer width the agent and mode controls collapse to icon-only so
  * everything stays on a single row.
  */
-const COMPACT_WIDTH_THRESHOLD = 460;
+const COMPACT_WIDTH_THRESHOLD = 520;
 
 export interface BoxFooterProps {
-  /** Left side: single-agent / multi-agent mode control. */
-  sessionMode: SessionModeType;
-  onSessionModeChange?: (mode: SessionModeType) => void;
+  /** Who runs the task. */
+  sessionAgent: SessionAgentType;
+  onSessionAgentChange?: (agent: SessionAgentType) => void;
+  /** How the next run works. */
+  runMode: SessionRunModeType;
+  onRunModeChange?: (mode: SessionRunModeType) => void;
   /** Project whose pinned model the model selector reads and writes. */
   projectId?: string | null;
   /**
@@ -40,13 +43,13 @@ export interface BoxFooterProps {
 
 /**
  * BoxFooter — project-setup row under BoxMain in the BottomBox shell.
- * Left: session mode control. Right: default/project-pinned model control.
- * Stays on a single row; the left control collapses to icon-only when the
- * footer gets narrow.
+ * Left: agent and mode controls. Right: default/project-pinned model control.
  */
 export function BoxFooter({
-  sessionMode,
-  onSessionModeChange,
+  sessionAgent,
+  onSessionAgentChange,
+  runMode,
+  onRunModeChange,
   projectId,
   interactive = false,
   disabled = false,
@@ -62,8 +65,10 @@ export function BoxFooter({
     >
       <div className="flex min-w-0 shrink items-center gap-1">
         <ProjectModeToggle
-          value={sessionMode}
-          onValueChange={onSessionModeChange ?? (() => {})}
+          agent={sessionAgent}
+          runMode={runMode}
+          onAgentChange={onSessionAgentChange}
+          onRunModeChange={onRunModeChange}
           readOnly={!interactive}
           compact={compact}
           className="shrink-0"

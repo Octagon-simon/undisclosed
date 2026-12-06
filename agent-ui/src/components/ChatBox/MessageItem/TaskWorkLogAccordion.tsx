@@ -24,15 +24,11 @@ import ShinyText from '@/components/ui/ShinyText/ShinyText';
 import { agentMap, type WorkflowAgentType } from '@/components/WorkFlow/agents';
 import { MarkDown } from '@/components/WorkFlow/MarkDown';
 import { isActivityTraceEnabled } from '@/lib/activityClassifier';
+import { runsSingleAgent } from '@/lib/sessionMode';
 import { getTaskElapsedMs } from '@/lib/taskTime';
 import { cn } from '@/lib/utils';
 import type { VanillaChatStore } from '@/store/chatStore';
-import {
-  AgentStep,
-  ChatTaskStatus,
-  SessionMode,
-  TaskStatus,
-} from '@/types/constants';
+import { AgentStep, ChatTaskStatus, TaskStatus } from '@/types/constants';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Bot, ChevronDown, ChevronRight } from 'lucide-react';
 import {
@@ -640,7 +636,7 @@ function useTaskWorkLogData(
   }
   const t = chatStore.getState().tasks[taskId];
   const tagged = mergeTaggedAgentLogs(t?.taskAssigning);
-  const isSingleAgent = t?.sessionMode === SessionMode.SINGLE_AGENT;
+  const isSingleAgent = runsSingleAgent(t?.sessionMode);
   const blocks = buildAgentBlocks(tagged, isSingleAgent);
   const groups = groupBlocksByAgent(blocks);
   return { task: t, groups };
@@ -1224,7 +1220,7 @@ export function TaskWorkLogAccordion({
   const status = task?.status;
   const elapsedMs = useWorkLogElapsedMs(chatStore, taskId, snapshot);
   const taskRunning = status === ChatTaskStatus.RUNNING;
-  const isSingleAgent = task?.sessionMode === SessionMode.SINGLE_AGENT;
+  const isSingleAgent = runsSingleAgent(task?.sessionMode);
   const singleAgentActiveForm = isSingleAgent
     ? getSingleAgentActiveForm(task)
     : '';

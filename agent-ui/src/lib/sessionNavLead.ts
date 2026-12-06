@@ -1,4 +1,5 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+// Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -27,10 +28,10 @@ import {
   getTaskListShelfTone,
   isTaskListRowHardFailure,
 } from '@/lib/taskLifecycleUi';
+import { runsSingleAgent } from '@/lib/sessionMode';
 import type { ChatStore } from '@/store/chatStore';
 import {
   ChatTaskStatus,
-  SessionMode,
   TaskStatus,
   type TaskStatusType,
 } from '@/types/constants';
@@ -219,7 +220,7 @@ export function getSessionNavLeadPresentation(
   // Single agent runs directly — no splitting/confirm step. Its sidebar icon
   // tracks the task status only: chat bubble while preparing, running spinner
   // while executing, check when finished — matching the chat container.
-  const isSingleAgent = task.sessionMode === SessionMode.SINGLE_AGENT;
+  const isSingleAgent = runsSingleAgent(task.sessionMode);
   const bottom = getBottomBoxStateForTask(task);
   // Human-in-the-loop = an unconfirmed plan or an explicit `ask` / `wait_confirm`.
   // A workforce subtask in WAITING means "assigned, not yet started" — a normal

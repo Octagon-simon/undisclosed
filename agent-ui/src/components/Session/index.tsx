@@ -1,4 +1,5 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+// Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -18,7 +19,10 @@ import { PreviewPanel } from '@/components/Session/PreviewPanel';
 import Workspace from '@/components/Workspace';
 import useChatStoreAdapter from '@/hooks/useChatStoreAdapter';
 import { useSelectedProjectTurn } from '@/hooks/useSelectedProjectTurn';
-import { inferSessionModeFromTask } from '@/lib/sessionMode';
+import {
+  inferSessionModeFromTask,
+  resolveSessionAgent,
+} from '@/lib/sessionMode';
 import { cn } from '@/lib/utils';
 import { getSessionPreviewSlice, usePageTabStore } from '@/store/pageTabStore';
 import { useProjectRuntimeStore } from '@/store/projectRuntimeStore';
@@ -26,6 +30,7 @@ import { useSpaceStore } from '@/store/spaceStore';
 import {
   ChatTaskStatus,
   SessionMode,
+  type SessionAgentType,
   type SessionModeType,
 } from '@/types/constants';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -86,6 +91,8 @@ export default function Session({ isNewProject = false }: SessionProps) {
   const [draftSessionMode, setDraftSessionMode] = useState<SessionModeType>(
     SessionMode.SINGLE_AGENT
   );
+  const [draftSessionAgent, setDraftSessionAgent] =
+    useState<SessionAgentType | null>(null);
   const activeTask = chatStore?.activeTaskId
     ? chatStore.tasks[chatStore.activeTaskId]
     : undefined;
@@ -203,13 +210,23 @@ export default function Session({ isNewProject = false }: SessionProps) {
   useEffect(() => {
     if (!isNewProject) return;
     setDraftSessionMode(activeProjectMeta?.mode ?? SessionMode.SINGLE_AGENT);
-  }, [activeProjectId, activeProjectMeta?.mode, isNewProject]);
+    setDraftSessionAgent(activeProjectMeta?.metadata?.agent ?? null);
+  }, [
+    activeProjectId,
+    activeProjectMeta?.mode,
+    activeProjectMeta?.metadata?.agent,
+    isNewProject,
+  ]);
 
-  const handleNewProjectSessionModeChange = useCallback(
-    (mode: SessionModeType) => {
-      setDraftSessionMode(mode);
+  const handleNewProjectSessionChange = useCallback(
+    (next: { mode: SessionModeType; agent: SessionAgentType }) => {
+      setDraftSessionMode(next.mode);
+      setDraftSessionAgent(next.agent);
       if (activeProjectId) {
-        updateProjectMeta(activeProjectId, { mode });
+        updateProjectMeta(activeProjectId, {
+          mode: next.mode,
+          metadata: { agent: next.agent },
+        });
       }
     },
     [activeProjectId, updateProjectMeta]
@@ -224,6 +241,10 @@ export default function Session({ isNewProject = false }: SessionProps) {
     : (activeProjectMeta?.mode ??
       inferredSessionMode ??
       (hasSessionStarted ? null : SessionMode.SINGLE_AGENT));
+  const displaySessionAgent: SessionAgentType = resolveSessionAgent(
+    activeProjectMeta?.metadata?.agent ?? draftSessionAgent,
+    displaySessionMode
+  );
 
   useEffect(() => {
     setIsExpandedOverlayOpen(false);
@@ -375,7 +396,8 @@ export default function Session({ isNewProject = false }: SessionProps) {
               variant="new-project"
               embedded
               sessionMode={displaySessionMode ?? SessionMode.SINGLE_AGENT}
-              onSessionModeChange={handleNewProjectSessionModeChange}
+              sessionAgent={displaySessionAgent}
+              onSessionChange={handleNewProjectSessionChange}
             />
           </div>
         </div>

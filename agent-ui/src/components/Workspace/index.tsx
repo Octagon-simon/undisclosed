@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button';
 import { BASE_WORKFLOW_AGENTS } from '@/components/WorkFlow/baseWorkers';
 import { isBaseWorkflowAgent } from '@/components/Workspace/FoldedAgentCard';
 import { SingleAgentList } from '@/components/Workspace/SingleAgentList';
+import { WorkspaceDesignHint } from '@/components/Workspace/WorkspaceDesignHint';
 import { WorkforceAgentList } from '@/components/Workspace/WorkforceAgentList';
 import { WorkspaceAllSessions } from '@/components/Workspace/WorkspaceAllSessions';
 import { WorkspaceCoworkPanel } from '@/components/Workspace/WorkspaceCoworkPanel';
@@ -30,7 +31,13 @@ import { WorkspaceRecentSessions } from '@/components/Workspace/WorkspaceRecentS
 import useChatStoreAdapter from '@/hooks/useChatStoreAdapter';
 import { useModelConfigCheck } from '@/hooks/useModelConfigCheck';
 import { useHost } from '@/host';
-import { WORKFORCE_MODE_ENABLED } from '@/lib/featureFlags';
+import {
+  isSessionAgentAvailable,
+  resolveSessionAgent,
+  resolveSessionMode,
+  resolveSessionRunMode,
+  toSessionMode,
+} from '@/lib/sessionMode';
 import { resolveProjectNavLeadPresentation } from '@/lib/sessionNavLead';
 import { isLegacySpace, isLocalWorkspaceSpace } from '@/lib/spaceLabel';
 import { createSyncedProjectInSpace } from '@/lib/spaceProject';
@@ -45,7 +52,9 @@ import {
 import {
   ChatTaskStatus,
   SessionMode,
+  type SessionAgentType,
   type SessionModeType,
+  type SessionRunModeType,
 } from '@/types/constants';
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -75,7 +84,12 @@ interface WorkspaceProps {
   embedded?: boolean;
   /** Controlled session mode when embedded in the new-project Session shell. */
   sessionMode?: SessionModeType;
-  onSessionModeChange?: (mode: SessionModeType) => void;
+  /** Controlled agent when embedded in the new-project Session shell. */
+  sessionAgent?: SessionAgentType;
+  onSessionChange?: (next: {
+    mode: SessionModeType;
+    agent: SessionAgentType;
+  }) => void;
 }
 
 /**
@@ -86,7 +100,8 @@ export default function Workspace({
   variant = 'workspace',
   embedded = false,
   sessionMode: controlledSessionMode,
-  onSessionModeChange,
+  sessionAgent: controlledSessionAgent,
+  onSessionChange,
 }: WorkspaceProps) {
   const { t } = useTranslation();
   const isNewProjectVariant = variant === 'new-project';
@@ -200,20 +215,43 @@ export default function Workspace({
   const [draftSessionMode, setDraftSessionMode] = useState<SessionModeType>(
     SessionMode.SINGLE_AGENT
   );
-  const effectiveSessionMode = WORKFORCE_MODE_ENABLED
-    ? controlledSessionMode ?? draftSessionMode
-    : SessionMode.SINGLE_AGENT;
+  const [draftSessionAgent, setDraftSessionAgent] =
+    useState<SessionAgentType | null>(null);
+  const effectiveSessionMode = resolveSessionMode(
+    controlledSessionMode ?? draftSessionMode
+  );
+  const effectiveSessionAgent = resolveSessionAgent(
+    controlledSessionAgent ?? draftSessionAgent,
+    effectiveSessionMode
+  );
+  const effectiveRunMode = resolveSessionRunMode(effectiveSessionMode);
 
-  const setActiveProjectMode = useCallback(
-    (mode: SessionModeType) => {
-      if (!WORKFORCE_MODE_ENABLED && mode !== SessionMode.SINGLE_AGENT) return;
-      if (onSessionModeChange) {
-        onSessionModeChange(mode);
+  const applySessionChange = useCallback(
+    (agent: SessionAgentType, runMode: SessionRunModeType) => {
+      const nextMode = toSessionMode(agent, runMode);
+      if (onSessionChange) {
+        onSessionChange({ mode: nextMode, agent });
         return;
       }
-      setDraftSessionMode(mode);
+      setDraftSessionMode(nextMode);
+      setDraftSessionAgent(agent);
     },
-    [onSessionModeChange]
+    [onSessionChange]
+  );
+
+  const handleSessionAgentChange = useCallback(
+    (agent: SessionAgentType) => {
+      if (!isSessionAgentAvailable(agent)) return;
+      applySessionChange(agent, effectiveRunMode);
+    },
+    [applySessionChange, effectiveRunMode]
+  );
+
+  const handleRunModeChange = useCallback(
+    (runMode: SessionRunModeType) => {
+      applySessionChange(effectiveSessionAgent, runMode);
+    },
+    [applySessionChange, effectiveSessionAgent]
   );
 
   const [message, setMessage] = useState('');
@@ -309,6 +347,7 @@ export default function Workspace({
           : 'artifact-only',
         metadata: {
           createdFrom: 'workspace_direct_chat',
+          agent: effectiveSessionAgent,
         },
       });
       useSpaceStore.getState().setActiveSpace(syncedProject.spaceId);
@@ -394,7 +433,11 @@ export default function Workspace({
           defaultValue:
             'Legacy Spaces are read-only. Create a new Space to start a Project.',
         })
-      : t('layout.project-task-placeholder'),
+      : effectiveSessionMode === SessionMode.DESIGN
+        ? t('layout.design-task-placeholder', {
+            defaultValue: 'Describe the app or screen you want to design...',
+          })
+        : t('layout.project-task-placeholder'),
   });
 
   const taskAssigning =
@@ -481,16 +524,25 @@ export default function Workspace({
     ? chatStore.tasks[chatStore.activeTaskId]?.activeAgent
     : undefined;
 
+  const composerHeading =
+    effectiveSessionMode === SessionMode.DESIGN
+      ? t('layout.workspace-cowork-design', {
+          defaultValue: 'Design with Juice',
+        })
+      : effectiveSessionMode === SessionMode.SINGLE_AGENT
+        ? t('layout.workspace-cowork-single-agent')
+        : t('layout.workspace-cowork-workforce');
+
   const composerTop = (
     <>
       <div className="mb-8 flex w-full justify-center">{projectPicker}</div>
       <span className="mb-8 w-full text-center text-heading-lg font-bold text-ds-text-neutral-default-default">
-        {effectiveSessionMode === SessionMode.SINGLE_AGENT
-          ? t('layout.workspace-cowork-single-agent')
-          : t('layout.workspace-cowork-workforce')}
+        {composerHeading}
       </span>
       <div className="mb-8 flex w-full justify-center px-5">
-        {effectiveSessionMode === SessionMode.SINGLE_AGENT ? (
+        {effectiveSessionMode === SessionMode.DESIGN ? (
+          <WorkspaceDesignHint />
+        ) : effectiveSessionMode === SessionMode.SINGLE_AGENT ? (
           <SingleAgentList />
         ) : (
           <WorkforceAgentList
@@ -517,8 +569,10 @@ export default function Workspace({
           noModelOverlay={!hasModel}
           onSelectModel={() => navigate('/history?tab=agents')}
           inputProps={buildComposerInputProps()}
-          sessionMode={effectiveSessionMode}
-          onSessionModeChange={setActiveProjectMode}
+          sessionAgent={effectiveSessionAgent}
+          onSessionAgentChange={handleSessionAgentChange}
+          runMode={effectiveRunMode}
+          onRunModeChange={handleRunModeChange}
           sessionModeSelectInteractive
         />
       </div>
@@ -680,6 +734,11 @@ export default function Workspace({
                     <WorkspaceExamplePrompts
                       onSelectPrompt={setMessage}
                       disabled={!hasModel}
+                      variant={
+                        effectiveSessionMode === SessionMode.DESIGN
+                          ? 'design'
+                          : 'default'
+                      }
                     />
                   ) : navProjects.length > 0 ? (
                     <WorkspaceRecentSessions

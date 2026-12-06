@@ -112,14 +112,35 @@ export type AgentStatusType =
   (typeof AgentStatusValue)[keyof typeof AgentStatusValue];
 
 /**
- * Session side-panel mode: multi-agent workforce or single-agent focus.
+ * Wire value stored on a Project and sent to the brain. It encodes the agent
+ * and the run mode together because the backend selects the runtime from this
+ * one field.
  */
 export const SessionMode = {
   WORKFORCE: 'workforce',
   SINGLE_AGENT: 'single-agent',
+  DESIGN: 'design',
 } as const;
 
 export type SessionModeType = (typeof SessionMode)[keyof typeof SessionMode];
+
+/** Who runs the work. Independent of the run mode. */
+export const SessionAgent = {
+  SINGLE_AGENT: 'single-agent',
+  WORKFORCE: 'workforce',
+} as const;
+
+export type SessionAgentType =
+  (typeof SessionAgent)[keyof typeof SessionAgent];
+
+/** How the next run works. Independent of the agent. */
+export const SessionRunMode = {
+  IMPLEMENT: 'implement',
+  DESIGN: 'design',
+} as const;
+
+export type SessionRunModeType =
+  (typeof SessionRunMode)[keyof typeof SessionRunMode];
 
 /**
  * Reasoning/thinking effort level for the active model, low → high compute budget.

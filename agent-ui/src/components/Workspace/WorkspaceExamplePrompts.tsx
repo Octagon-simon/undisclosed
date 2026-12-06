@@ -1,4 +1,5 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+// Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -14,16 +15,18 @@
 
 import { useTranslation } from 'react-i18next';
 
-/**
- * Example workspace prompts; `titleKey` / `messageKey` use `layout.*` i18n keys.
- */
-const WORKSPACE_EXAMPLE_PROMPTS: readonly {
+interface ExamplePrompt {
   id: string;
   titleKey: string;
   titleDefault: string;
   messageKey: string;
   messageDefault: string;
-}[] = [
+}
+
+/**
+ * Example workspace prompts; `titleKey` / `messageKey` use `layout.*` i18n keys.
+ */
+const WORKSPACE_EXAMPLE_PROMPTS: readonly ExamplePrompt[] = [
   {
     id: 'it-ticket-creation',
     titleKey: 'layout.it-ticket-creation',
@@ -49,10 +52,40 @@ const WORKSPACE_EXAMPLE_PROMPTS: readonly {
   },
 ];
 
+/** Design-mode starters: each is a plain brief Juice can turn into a screen. */
+const DESIGN_EXAMPLE_PROMPTS: readonly ExamplePrompt[] = [
+  {
+    id: 'design-dream-journal',
+    titleKey: 'layout.design-prompt-dream-journal',
+    titleDefault: 'Mobile app: dream journal',
+    messageKey: 'layout.design-prompt-dream-journal-message',
+    messageDefault:
+      'Design a mobile app called Dream Book. Three screens: record a dream by typing or holding a mic, a live matching state, then a match result with a short explanation and a save action.',
+  },
+  {
+    id: 'design-delivery-dashboard',
+    titleKey: 'layout.design-prompt-delivery-dashboard',
+    titleDefault: 'Web dashboard: deliveries',
+    messageKey: 'layout.design-prompt-delivery-dashboard-message',
+    messageDefault:
+      "Design a web dashboard for a small delivery business: today's orders, revenue, late deliveries, and a table of the last ten orders with status chips.",
+  },
+  {
+    id: 'design-coffee-landing',
+    titleKey: 'layout.design-prompt-coffee-landing',
+    titleDefault: 'Landing page: coffee subscription',
+    messageKey: 'layout.design-prompt-coffee-landing-message',
+    messageDefault:
+      'Design a landing page for a coffee subscription. Hero with the monthly price, three feature blocks, and a sign-up button. Warm and calm, one accent color.',
+  },
+];
+
 export interface WorkspaceExamplePromptsProps {
   onSelectPrompt: (prompt: string) => void;
   /** When true, cards do not respond to clicks (e.g. no model configured). */
   disabled?: boolean;
+  /** `design` swaps in briefs that exercise a design session. */
+  variant?: 'default' | 'design';
 }
 
 /**
@@ -61,13 +94,18 @@ export interface WorkspaceExamplePromptsProps {
 export function WorkspaceExamplePrompts({
   onSelectPrompt,
   disabled = false,
+  variant = 'default',
 }: WorkspaceExamplePromptsProps) {
   const { t } = useTranslation();
+  const prompts =
+    variant === 'design'
+      ? DESIGN_EXAMPLE_PROMPTS
+      : WORKSPACE_EXAMPLE_PROMPTS;
 
   return (
     <div className="mx-auto flex min-h-full w-full max-w-[600px] flex-col pb-4">
       <div className="flex w-full flex-col gap-4">
-        {WORKSPACE_EXAMPLE_PROMPTS.map((item) => (
+        {prompts.map((item) => (
           <button
             key={item.id}
             type="button"

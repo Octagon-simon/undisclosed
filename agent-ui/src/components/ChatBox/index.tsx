@@ -35,7 +35,13 @@ import {
   isProjectAchieved,
   setProjectAchievedState,
 } from '@/lib/projectAchievement';
-import { WORKFORCE_MODE_ENABLED } from '@/lib/featureFlags';
+import {
+  isSessionAgentAvailable,
+  resolveSessionAgent,
+  resolveSessionMode,
+  resolveSessionRunMode,
+  toSessionMode,
+} from '@/lib/sessionMode';
 import { inferSessionModeFromTask } from '@/lib/sessionMode';
 import {
   estimateContextTokens,
@@ -59,7 +65,9 @@ import {
   AgentStep,
   ChatTaskStatus,
   SessionMode,
+  type SessionAgentType,
   type SessionModeType,
+  type SessionRunModeType,
 } from '@/types/constants';
 import {
   useCallback,
@@ -278,39 +286,51 @@ export default function ChatBox(): JSX.Element {
     activeProjectMode ?? inferredSessionMode ?? SessionMode.SINGLE_AGENT;
   // Workforce is build-gated. With the flag off a Project persisted as
   // workforce still opens in single-agent mode, so the mode shown is the mode
-  // the send path uses.
-  const effectiveSessionMode = WORKFORCE_MODE_ENABLED
-    ? requestedSessionMode
-    : SessionMode.SINGLE_AGENT;
-  const displaySessionMode = effectiveSessionMode;
+  // the send path uses. Design mode is always available.
+  const effectiveSessionMode = resolveSessionMode(requestedSessionMode);
+  // The agent and the run mode are separate choices. The wire mode still holds
+  // both: "design" for a design pass, otherwise the chosen agent.
+  const sessionAgent = resolveSessionAgent(
+    activeProjectMeta?.metadata?.agent,
+    requestedSessionMode
+  );
+  const sessionRunMode = resolveSessionRunMode(requestedSessionMode);
   const ensureActiveProjectMode = useCallback(() => {
     const projectId = projectStore.activeProjectId;
     if (!projectId || activeProjectMode) return;
-    updateProjectMeta(projectId, { mode: effectiveSessionMode });
+    updateProjectMeta(projectId, {
+      mode: effectiveSessionMode,
+      metadata: { agent: sessionAgent },
+    });
   }, [
     activeProjectMode,
     effectiveSessionMode,
+    sessionAgent,
     projectStore,
     updateProjectMeta,
   ]);
-  // User picked a session mode from the composer toggle. Persist it on both the
-  // project (drives activeProjectMode) and the active task (drives
-  // inferredSessionMode) so effectiveSessionMode — and therefore the mode sent
-  // on the next handleSend — reflects the choice regardless of which one the
-  // send path reads first.
-  const handleSessionModeChange = useCallback(
-    (mode: SessionModeType) => {
-      if (!WORKFORCE_MODE_ENABLED && mode !== SessionMode.SINGLE_AGENT) return;
+  // Picking an agent keeps the mode; picking a mode keeps the agent.
+  const handleAgentChange = useCallback(
+    (agent: SessionAgentType) => {
+      if (!isSessionAgentAvailable(agent)) return;
       const projectId = projectStore.activeProjectId;
-      if (projectId) {
-        updateProjectMeta(projectId, { mode });
-      }
-      const taskId = chatStore.activeTaskId;
-      if (taskId) {
-        chatStore.setTaskSessionMode(taskId, mode);
-      }
+      if (!projectId) return;
+      updateProjectMeta(projectId, {
+        mode: toSessionMode(agent, sessionRunMode),
+        metadata: { agent },
+      });
     },
-    [projectStore, updateProjectMeta, chatStore]
+    [projectStore, updateProjectMeta, sessionRunMode]
+  );
+  const handleRunModeChange = useCallback(
+    (mode: SessionRunModeType) => {
+      const projectId = projectStore.activeProjectId;
+      if (!projectId) return;
+      updateProjectMeta(projectId, {
+        mode: toSessionMode(sessionAgent, mode),
+      });
+    },
+    [projectStore, updateProjectMeta, sessionAgent]
   );
   const { hasModel, isConfigLoaded, cloudUsageLimitReached } =
     useModelConfigCheck();
@@ -1753,8 +1773,10 @@ export default function ChatBox(): JSX.Element {
                     allowDragDrop: true,
                     useCloudModelInDev: useCloudModelInDev,
                   }}
-                  sessionMode={effectiveSessionMode}
-                  onSessionModeChange={handleSessionModeChange}
+                  sessionAgent={sessionAgent}
+                  onSessionAgentChange={handleAgentChange}
+                  runMode={sessionRunMode}
+                  onRunModeChange={handleRunModeChange}
                   sessionModeSelectInteractive={true}
                   modelSelectProjectId={activeProjectId}
                 />
@@ -1847,8 +1869,10 @@ export default function ChatBox(): JSX.Element {
                   allowDragDrop: true,
                   useCloudModelInDev: useCloudModelInDev,
                 }}
-                sessionMode={displaySessionMode}
-                onSessionModeChange={handleSessionModeChange}
+                sessionAgent={sessionAgent}
+                onSessionAgentChange={handleAgentChange}
+                runMode={sessionRunMode}
+                onRunModeChange={handleRunModeChange}
                 sessionModeSelectInteractive={!isTaskBusy}
                 modelSelectProjectId={activeProjectId}
               />

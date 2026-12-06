@@ -14,7 +14,10 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
 
 import { Button } from '@/components/ui/button';
-import { type SessionModeType } from '@/types/constants';
+import type {
+  SessionAgentType,
+  SessionRunModeType,
+} from '@/types/constants';
 import { AnimatePresence } from 'framer-motion';
 import { TriangleAlert } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -70,9 +73,11 @@ interface BottomBoxProps {
    */
   contextWindowNotice?: ReactNode;
 
-  // BoxFooter (project-setup controls: mode + model); omit sessionMode to hide the row.
-  sessionMode?: SessionModeType;
-  onSessionModeChange?: (mode: SessionModeType) => void;
+  // BoxFooter (project-setup controls: agent + mode + model); omit sessionAgent to hide the row.
+  sessionAgent?: SessionAgentType;
+  onSessionAgentChange?: (agent: SessionAgentType) => void;
+  runMode?: SessionRunModeType;
+  onRunModeChange?: (mode: SessionRunModeType) => void;
   /** Interactive during project setup (workspace); once the project starts the row is read-only. */
   sessionModeSelectInteractive?: boolean;
   /** Project whose pinned model the footer model selector reads and writes. */
@@ -99,8 +104,10 @@ export default function BottomBox({
   inputProps,
   usageLimitBanner,
   contextWindowNotice,
-  sessionMode,
-  onSessionModeChange,
+  sessionAgent,
+  onSessionAgentChange,
+  runMode,
+  onRunModeChange,
   sessionModeSelectInteractive = false,
   modelSelectProjectId,
   loading = false,
@@ -258,11 +265,13 @@ export default function BottomBox({
           />
         )}
 
-        {/* Box footer — project-setup controls (mode + model); read-only once started */}
-        {sessionMode !== undefined && (
+        {/* Box footer — project-setup controls (agent + mode + model); read-only once started */}
+        {sessionAgent !== undefined && runMode !== undefined && (
           <BoxFooter
-            sessionMode={sessionMode}
-            onSessionModeChange={onSessionModeChange}
+            sessionAgent={sessionAgent}
+            onSessionAgentChange={onSessionAgentChange}
+            runMode={runMode}
+            onRunModeChange={onRunModeChange}
             projectId={modelSelectProjectId}
             interactive={sessionModeSelectInteractive}
             disabled={inputProps.disabled}

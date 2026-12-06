@@ -1,4 +1,5 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+// Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -13,11 +14,11 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
 
 import type { BottomBoxState } from '@/components/ChatBox/BottomBox';
+import { runsSingleAgent } from '@/lib/sessionMode';
 import {
   AgentStep,
   ChatTaskStatus,
   type ChatTaskStatusType,
-  SessionMode,
   type SessionModeType,
 } from '@/types/constants';
 
@@ -50,8 +51,8 @@ function getTaskInfoRows(
  * via {@link isTaskInPlanPhase}.
  */
 function isTaskInPlanPhase(task: TaskLifecycleFields): boolean {
-  // Single agent runs directly — it has no task-splitting / confirm phase.
-  if (task.sessionMode === SessionMode.SINGLE_AGENT) return false;
+  // Single agent (and design) runs directly — no task-splitting / confirm phase.
+  if (runsSingleAgent(task.sessionMode)) return false;
   const messages = getTaskMessages(task);
   const status = task.status ?? ChatTaskStatus.PENDING;
   const hasWaitComfirm = Boolean(task.hasWaitComfirm);

@@ -26,6 +26,7 @@ from camel.messages import BaseMessage
 from app.agent.agent_model import agent_model
 from app.agent.factory.toolkit_assembler import assemble_single_agent_toolkits
 from app.agent.prompt import (
+    DESIGN_MODE_NOTICE,
     SINGLE_AGENT_SYS_PROMPT,
     append_connected_app_mcp_notice,
 )
@@ -177,6 +178,8 @@ async def single_agent(
         now_str=NOW_STR,
     )
     system_message = append_connected_app_mcp_notice(system_message)
+    if options.session_mode == "design":
+        system_message += DESIGN_MODE_NOTICE
 
     # Tool RAG: expose only a small core + the tools most relevant to the current
     # message, instead of re-sending every toolkit's + MCP's schema on every LLM
