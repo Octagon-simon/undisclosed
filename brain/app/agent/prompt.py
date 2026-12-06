@@ -14,6 +14,8 @@
 # ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
 # flake8: noqa
 
+from camel.messages import BaseMessage
+
 REMOTE_SUB_AGENT_USAGE_NOTICE = """
 <remote_sub_agent_execution>
 RemoteSubAgent is configured for this task. Use `run_remote_sub_agent` for
@@ -212,6 +214,40 @@ Google Drive, Jira, Linear, Lark, Airtable, HubSpot, and similar SaaS apps.
 
 def append_connected_app_mcp_notice(system_message: str) -> str:
     return f"{system_message.rstrip()}\n\n{CONNECTED_APP_MCP_NOTICE}"
+
+
+SENIOR_ENGINEER_NOTICE = """\
+<senior_engineer>
+Code work is governed by the bundled `senior-engineer` skill, for every agent
+and every project, without the user having to ask.
+
+- Before you create, edit, refactor, or review code, call `load_skill` with
+  name `senior-engineer` and follow its phases: understand the requirement and
+  the existing code first, then make the smallest correct change. Do not write
+  code before that.
+- After the change, load the skill again if its checklist is no longer in
+  context, review your own diff against it, and fix every issue it flags
+  before reporting the task as done.
+- If the skill is missing or cannot be loaded, say so in one line and apply
+  the same rules anyway: root cause first, smallest diff, no unrelated edits.
+</senior_engineer>
+"""
+
+
+def append_senior_engineer_notice(
+    system_message: str | BaseMessage,
+) -> str | BaseMessage:
+    """Make every agent follow the senior-engineer skill for code work."""
+    if isinstance(system_message, str):
+        if "<senior_engineer>" in system_message:
+            return system_message
+        return f"{system_message.rstrip()}\n\n{SENIOR_ENGINEER_NOTICE}"
+    content = getattr(system_message, "content", None)
+    if isinstance(content, str) and "<senior_engineer>" not in content:
+        system_message.content = (
+            f"{content.rstrip()}\n\n{SENIOR_ENGINEER_NOTICE}"
+        )
+    return system_message
 
 
 SOCIAL_MEDIA_SYS_PROMPT = """\

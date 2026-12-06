@@ -123,6 +123,17 @@ sizing, overlay clamping, safe areas, hover-only actions) lives in
 `resources/example-skills/refactoring-ui/SKILL.md` under
 "Mobile and responsive", so the agent reads it every time it loads the skill.
 
+## Code skill
+
+`senior-engineer` ships the same way and is also in
+`DEFAULT_ENABLED_EXAMPLE_SKILLS`. Every agent's system message gets a
+`<senior_engineer>` block from `agent_model`, so before any code change the
+agent loads the skill and follows its phases, and after the change it runs the
+skill's self-review checklist over its own diff. This is on by default for every
+agent and every project; the user never has to ask for it. If the skill cannot
+be loaded, the prompt requires the agent to say so and still use the same rules
+(root cause first, smallest diff, no unrelated edits).
+
 ## See also
 
 - `docs/features/curated-skill-catalog.md` - the planned browse-and-install catalog,

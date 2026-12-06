@@ -24,6 +24,8 @@ from camel.toolkits import FunctionTool, RegisteredAgentToolkit
 from camel.types import ModelPlatformType
 
 from app.agent.listen_chat_agent import ListenChatAgent, logger
+from app.agent.prompt import append_senior_engineer_notice
+from app.component.environment import env
 from app.model.chat import AgentModelConfig, Chat
 from app.model.model_platform import (
     patch_azure_cloud_config,
@@ -33,7 +35,6 @@ from app.model.subscription_runtime import (
     apply_subscription_runtime,
     is_subscription_auth,
 )
-from app.component.environment import env
 from app.service.task import ActionCreateAgentData, Agents, get_task_lock
 from app.utils.event_loop_utils import _schedule_async_task
 
@@ -120,6 +121,7 @@ def agent_model(
     enable_snapshot_clean: bool = False,
     custom_model_config: AgentModelConfig | None = None,
 ):
+    system_message = append_senior_engineer_notice(system_message)
     task_lock = get_task_lock(options.project_id)
     agent_id = str(uuid.uuid4())
     logger.info(
