@@ -159,6 +159,12 @@ async def startup_event():
     pid_task = asyncio.create_task(write_pid_file())
     app_logger.info("PID write task created")
 
+    # A brain killed before its shutdown hook leaves its managed browser
+    # running; that browser then holds the CDP port forever. Reap them first.
+    from app.utils.browser_launcher import sweep_stale_browsers
+
+    await asyncio.to_thread(sweep_stale_browsers)
+
     # Initialize EnvironmentHands from Brain deployment (full on local/cloud_vm, sandbox in Docker)
     from app.router_layer.hands_resolver import init_environment_hands
 
@@ -250,6 +256,15 @@ async def cleanup_resources():
     except Exception as e:
         app_logger.warning(f"Browser WebSocket pool shutdown failed: {e}")
 
+    # Stop managed CDP browsers. They are spawned in their own session, so
+    # nothing else will end them when this process exits.
+    try:
+        from app.utils.browser_launcher import terminate_launched_browsers
+
+        terminate_launched_browsers()
+    except Exception as e:
+        app_logger.warning(f"Managed browser shutdown failed: {e}")
+
     # Stop the Slack Socket Mode listener (closes any outbound websocket).
     try:
         from app.service.slack_socket_listener import (
@@ -273,6 +288,10 @@ def sync_cleanup():
         if pid_file.exists():
             pid_file.unlink()
             app_logger.info("PID file removed during shutdown")
+        # backstop for an exit that skipped the shutdown event
+        from app.utils.browser_launcher import terminate_launched_browsers
+
+        terminate_launched_browsers()
     except Exception as e:
         app_logger.error(f"Error during atexit cleanup: {e}")
 

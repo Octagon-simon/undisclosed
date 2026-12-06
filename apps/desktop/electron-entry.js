@@ -222,30 +222,99 @@ try {
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  // Plugin hosts always fork from `<app root>/lib/backend/plugin-host`: the repo
+  // root in dev, Resources/app in the packaged app.
+  const pluginHostMarker = path.join(
+    app.isPackaged ? path.resolve(__dirname) : path.resolve(__dirname, '..', '..'),
+    'lib',
+    'backend',
+    'plugin-host'
+  );
+
+  /** ps snapshot as {pid, ppid, command}, or undefined when ps is unavailable. */
+  const readPsProcesses = () => {
+    if (process.platform !== 'darwin') {
+      return undefined; // no portable ps shape; never act on a guess
+    }
+    try {
+      return execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,command='], {
+        encoding: 'utf8',
+        timeout: 5000,
+      })
+        .split('\n')
+        .map((line) => line.trim().split(/\s+/))
+        .filter((fields) => fields.length > 2)
+        .map((fields) => ({
+          pid: Number(fields[0]),
+          ppid: Number(fields[1]),
+          command: fields.slice(2).join(' '),
+        }));
+    } catch (_e) {
+      return undefined; // ps unavailable: stay out of the way
+    }
+  };
+
   // Theia forks the extension host as `<...>/lib/backend/plugin-host`, a child
   // of the backend. Sleep can take it out (macOS reclaims background processes
   // under memory pressure) and Theia never re-forks it: it only shows a
   // "please reload the page" toast, so every extension (SCM, language servers,
   // ...) stays dead until the window is reloaded. ppid 1 means an ORPHAN from an
-  // earlier hard kill, which is alive but useless — not a host this backend owns.
+  // earlier hard kill, which is alive but useless: not a host this backend owns.
   const pluginHostPids = () => {
-    if (process.platform !== 'darwin') {
-      return undefined; // no portable ps shape; never act on a guess
+    const procs = readPsProcesses();
+    if (procs === undefined) {
+      return undefined;
     }
-    try {
-      const out = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,command='], {
-        encoding: 'utf8',
-        timeout: 5000,
-      });
-      return out
-        .split('\n')
-        .filter((line) => line.includes('lib/backend/plugin-host'))
-        .map((line) => line.trim().split(/\s+/))
-        .filter((fields) => fields.length > 1 && fields[1] !== '1')
-        .map((fields) => Number(fields[0]));
-    } catch (_e) {
-      return undefined; // ps unavailable: stay out of the way
+    return procs
+      .filter(
+        (p) => p.command.includes('lib/backend/plugin-host') && p.ppid !== 1
+      )
+      .map((p) => p.pid);
+  };
+
+  // Orphans keep their language servers (and those servers' memory) alive
+  // forever, so reap them once at startup, before this launch forks its own.
+  // Scoped to this app's plugin-host path so another install is never touched.
+  const reapOrphanedPluginHosts = () => {
+    const procs = readPsProcesses();
+    if (procs === undefined) {
+      return;
     }
+    const childrenOf = new Map();
+    for (const p of procs) {
+      if (!childrenOf.has(p.ppid)) {
+        childrenOf.set(p.ppid, []);
+      }
+      childrenOf.get(p.ppid).push(p.pid);
+    }
+    const orphans = procs.filter(
+      (p) => p.ppid === 1 && p.command.includes(pluginHostMarker)
+    );
+    if (orphans.length === 0) {
+      return;
+    }
+    const doomed = [];
+    const collect = (pid) => {
+      for (const child of childrenOf.get(pid) || []) {
+        doomed.push(child);
+        collect(child);
+      }
+    };
+    for (const orphan of orphans) {
+      doomed.push(orphan.pid);
+      collect(orphan.pid);
+    }
+    for (const pid of doomed) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch (_e) {
+        /* already gone */
+      }
+    }
+    logLine(
+      `reaped ${orphans.length} orphaned plugin host(s) + ` +
+        `${doomed.length - orphans.length} language server(s)`
+    );
   };
 
   /** Reload the windows when the extension host died across sleep. True if we
@@ -1011,6 +1080,7 @@ try {
   };
 
   const onReady = () => {
+    reapOrphanedPluginHosts();
     registerPowerRecovery();
     registerAppNapOptOut();
     registerBackendRecovery();

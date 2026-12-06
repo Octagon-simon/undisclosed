@@ -1,4 +1,5 @@
 # ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+# Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
@@ -13,12 +14,18 @@
 # ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
 
 import json
+import os
+import signal
+import subprocess
 
 import pytest
 
+from app.utils import browser_launcher
 from app.utils.browser_launcher import (
     _is_supported_cdp_version,
     normalize_cdp_url,
+    sweep_stale_browsers,
+    terminate_launched_browsers,
 )
 
 
@@ -106,3 +113,82 @@ def test_supported_cdp_version_rejects_context_management_error(monkeypatch):
         },
         "http://127.0.0.1:9222",
     )
+
+
+def _dead_pid() -> int:
+    proc = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
+    proc.wait()
+    return proc.pid
+
+
+def _spawn_orphan_browser() -> int:
+    # reparented to launchd, like a browser a dead brain left behind
+    result = subprocess.run(
+        ["/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return int(result.stdout.strip())
+
+
+def _kill(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+@pytest.mark.unit
+def test_sweep_stops_browser_whose_brain_is_gone(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    profile = (
+        tmp_path / ".undisclosed" / "browser_profiles" / "cdp_brain_9299"
+    )
+    profile.mkdir(parents=True)
+    browser_pid = _spawn_orphan_browser()
+    try:
+        (profile / "launch.json").write_text(
+            json.dumps(
+                {"brain_pid": _dead_pid(), "browser_pid": browser_pid}
+            )
+        )
+
+        sweep_stale_browsers()
+
+        assert not browser_launcher._is_pid_alive(browser_pid)
+        assert not profile.exists()
+    finally:
+        _kill(browser_pid)
+
+
+@pytest.mark.unit
+def test_sweep_keeps_profile_owned_by_live_brain(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    profile = (
+        tmp_path / ".undisclosed" / "browser_profiles" / "cdp_brain_9298"
+    )
+    profile.mkdir(parents=True)
+    browser_pid = _spawn_orphan_browser()
+    try:
+        (profile / "launch.json").write_text(
+            json.dumps({"brain_pid": os.getpid(), "browser_pid": browser_pid})
+        )
+
+        sweep_stale_browsers()
+
+        assert browser_launcher._is_pid_alive(browser_pid)
+        assert profile.exists()
+    finally:
+        _kill(browser_pid)
+
+
+@pytest.mark.unit
+def test_terminate_launched_browsers_stops_tracked_processes(monkeypatch):
+    browser = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)
+    monkeypatch.setattr(browser_launcher, "_launched_browsers", [browser])
+
+    terminate_launched_browsers()
+
+    assert browser.wait(timeout=5) is not None
+    assert browser_launcher._launched_browsers == []

@@ -26,8 +26,11 @@ import logging
 import os
 import platform
 import re
+import shutil
+import signal
 import socket
 import subprocess
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -38,6 +41,13 @@ DEFAULT_CDP_PORT = 9222
 FALLBACK_CDP_PORT_START = 9223
 FALLBACK_CDP_PORT_END = 9299
 LOCAL_CDP_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+PROFILE_ROOT = "~/.undisclosed/browser_profiles"
+LAUNCH_RECORD = "launch.json"
+
+# browsers this process started; they get their own session below, so nothing
+# else will stop them when the brain exits
+_launched_browsers: list[subprocess.Popen] = []
 
 
 def is_local_cdp_host(host: str | None) -> bool:
@@ -313,6 +323,132 @@ def _which(name: str) -> str | None:
     return None
 
 
+def _profile_dir(port: int) -> Path:
+    return Path(os.path.expanduser(f"{PROFILE_ROOT}/cdp_brain_{port}"))
+
+
+def _write_launch_record(profile_dir: Path, browser_pid: int) -> None:
+    record = {"brain_pid": os.getpid(), "browser_pid": browser_pid}
+    try:
+        (profile_dir / LAUNCH_RECORD).write_text(json.dumps(record))
+    except OSError as e:
+        logger.debug(f"[BROWSER LAUNCHER] Launch record not written: {e}")
+
+
+def _read_launch_record(profile_dir: Path) -> dict:
+    try:
+        record = json.loads((profile_dir / LAUNCH_RECORD).read_text())
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def _command_line(pid: int) -> str | None:
+    """Command line of a pid, or None when ps cannot answer for it."""
+    try:
+        out = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "command="],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout if out.returncode == 0 else None
+
+
+def _port_busy(profile_dir: Path) -> bool:
+    port = profile_dir.name.removeprefix("cdp_brain_")
+    return port.isdigit() and _is_port_in_use(int(port))
+
+
+def _is_pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _signal_browser(pid: int, sig: int) -> bool:
+    # start_new_session makes the browser a group leader, so a group signal
+    # also reaches its renderer/GPU children
+    try:
+        os.killpg(pid, sig)
+        return True
+    except OSError:
+        pass
+    # a browser we did not launch has no group of its own
+    try:
+        os.kill(pid, sig)
+        return True
+    except OSError:
+        return False
+
+
+def _stop_browser(pid: int, proc: subprocess.Popen | None = None) -> bool:
+    """Stop a managed browser. True once it is gone."""
+
+    def gone() -> bool:
+        # poll() also reaps our own child; a reaped child is gone even though
+        # its pid can linger as a zombie that still answers signal 0
+        if proc is not None:
+            return proc.poll() is not None
+        return not _is_pid_alive(pid)
+
+    for sig, timeout in ((signal.SIGTERM, 5), (signal.SIGKILL, 1)):
+        if gone():
+            return True
+        if not _signal_browser(pid, sig):
+            return gone()
+        deadline = time.monotonic() + timeout
+        while not gone() and time.monotonic() < deadline:
+            time.sleep(0.1)
+    return gone()
+
+
+def terminate_launched_browsers() -> None:
+    """Stop the browsers this brain launched so none outlive it."""
+    for proc in _launched_browsers:
+        _stop_browser(proc.pid, proc)
+    _launched_browsers.clear()
+
+
+def sweep_stale_browsers() -> None:
+    """Reap browsers left behind by a brain that died, and drop their profiles.
+
+    Runs at brain startup, before anything is launched: a profile whose owning
+    brain is gone is either unused (delete it) or still held by an orphaned
+    browser from an earlier hard kill (stop it, then delete it).
+    """
+    for profile_dir in Path(os.path.expanduser(PROFILE_ROOT)).glob(
+        "cdp_brain_*"
+    ):
+        record = _read_launch_record(profile_dir)
+        brain_pid = record.get("brain_pid")
+        if isinstance(brain_pid, int) and _is_pid_alive(brain_pid):
+            continue
+
+        browser_pid = record.get("browser_pid")
+        if isinstance(browser_pid, int) and _is_pid_alive(browser_pid):
+            logger.info(
+                "[BROWSER LAUNCHER] Stopping orphaned browser %s "
+                "(brain %s is gone)",
+                browser_pid,
+                brain_pid,
+            )
+            if not _stop_browser(browser_pid):
+                continue
+
+        if not record:
+            # legacy dir with no stamp: only drop it when its port is unused
+            port = profile_dir.name.removeprefix("cdp_brain_")
+            if port.isdigit() and _is_port_in_use(int(port)):
+                continue
+
+        shutil.rmtree(profile_dir, ignore_errors=True)
+
+
 def _launch_browser(
     executable: str, port: int, user_data_dir: str
 ) -> subprocess.Popen | None:
@@ -337,6 +473,8 @@ def _launch_browser(
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
+        _launched_browsers.append(proc)
+        _write_launch_record(profile_dir, proc.pid)
         logger.info(
             f"[BROWSER LAUNCHER] Launched browser on port {port} (PID={proc.pid})"
         )
@@ -411,10 +549,7 @@ def ensure_cdp_browser_available(port: int = DEFAULT_CDP_PORT) -> bool:
         )
         return False
 
-    user_data_dir = os.path.expanduser(
-        f"~/.undisclosed/browser_profiles/cdp_brain_{port}"
-    )
-    proc = _launch_browser(executable, port, user_data_dir)
+    proc = _launch_browser(executable, port, str(_profile_dir(port)))
     if not proc:
         return False
 
