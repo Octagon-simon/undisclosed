@@ -63,6 +63,16 @@ if (!process.env.UNDISCLOSED_APP_INSTANCE_ID) {
   process.env.UNDISCLOSED_APP_INSTANCE_ID = `${process.pid}-${Date.now().toString(36)}`;
 }
 
+// stamped into the brain's outbound User-Agent so providers see the real app
+// version, not a hardcoded string that drifts from package.json.
+if (!process.env.UNDISCLOSED_APP_VERSION) {
+  try {
+    process.env.UNDISCLOSED_APP_VERSION = require('electron').app.getVersion();
+  } catch {
+    // not running under Electron; the brain falls back to "dev"
+  }
+}
+
 if (!process.env.THEIA_DEFAULT_PLUGINS) {
   // This file sits at the app root (Resources/app) in the packaged app, next to
   // the bundled `plugins/` dir (matches THEIA_APP_PROJECT_PATH the generated

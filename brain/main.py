@@ -62,6 +62,9 @@ from app import api
 from app.component.environment import env
 from app.router import register_routers
 from app.utils.event_loop_utils import set_main_event_loop
+from app.utils.http_identity import install as install_http_identity
+
+install_http_identity()
 
 os.environ["PYTHONIOENCODING"] = "utf-8"
 _fallback_camel_log_dir = (
