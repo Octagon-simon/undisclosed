@@ -203,9 +203,9 @@ jobs:
         working-directory: apps/desktop
         run: |
           set +e
-          df -h / | tail -1
+          echo "=== rpmbuild ==="; rpmbuild --version; command -v rpmbuild; rpm -q rpm 2>/dev/null
+          echo "=== tree files ==="; find dist/linux-unpacked -type f | wc -l
           FPM=$(ls /home/runner/.cache/electron-builder/fpm/*/fpm 2>/dev/null | head -1)
-          echo "FPM=$FPM"
           mkdir -p /tmp/dbg
           printf '[Desktop Entry]\nName=Undisclosed\n' > /tmp/dbg/u.desktop
           "$FPM" -s dir --force -t rpm -d gtk3 --rpm-os linux --rpm-compression xzmt --architecture amd64 \
@@ -215,11 +215,17 @@ jobs:
             --vendor 'Simon Ugorji' --license Apache-2.0 \
             "$PWD/dist/linux-unpacked/=/opt/Undisclosed" \
             "$PWD/build/icon.png=/usr/share/icons/hicolor/0x0/apps/undisclosed.png" \
-            "/tmp/dbg/u.desktop=/usr/share/applications/undisclosed.desktop" 2>&1 | grep -vE '"Running command"|"Process is running"' | tail -120
+            "/tmp/dbg/u.desktop=/usr/share/applications/undisclosed.desktop" > /tmp/fpm.log 2>&1
+          echo "fpm exit=$?"
+          echo "=== not-found count ==="; grep -c "File not found" /tmp/fpm.log
+          echo "=== processing ==="; sed -n '/Processing files/,$p' /tmp/fpm.log | head -20
+          echo "=== errors ==="; grep -iE "error:|Process failed|Wrote:" /tmp/fpm.log | head -20
           WS=$(ls -d /tmp/package-rpm-build-* 2>/dev/null | head -1)
           echo "WS=$WS"
-          ls -la "$WS" 2>/dev/null | head -20
-          sed -n '1,140p' "$WS"/SPECS/*.spec 2>/dev/null
+          ls -la "$WS/BUILD" 2>/dev/null | head -10
+          echo "buildroot files: $(find "$WS/BUILD" -type f 2>/dev/null | wc -l)"
+          find "$WS/BUILD" -maxdepth 3 -name Undisclosed 2>/dev/null | head -5
+          echo "=== spec head ==="; sed -n '1,45p' "$WS"/SPECS/*.spec 2>/dev/null
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
