@@ -200,19 +200,26 @@ jobs:
       - name: Dump rpmbuild error
         if: failure()
         shell: bash
+        working-directory: apps/desktop
         run: |
-          df -h / /tmp || true
-          du -sh /home/runner/work/undisclosed/undisclosed/apps/desktop/dist 2>/dev/null || true
-          ulimit -a || true
-          id || true
+          set +e
+          df -h / | tail -1
+          FPM=$(ls /home/runner/.cache/electron-builder/fpm/*/fpm 2>/dev/null | head -1)
+          echo "FPM=$FPM"
+          mkdir -p /tmp/dbg
+          printf '[Desktop Entry]\nName=Undisclosed\n' > /tmp/dbg/u.desktop
+          "$FPM" -s dir --force -t rpm -d gtk3 --rpm-os linux --rpm-compression xzmt --architecture amd64 \
+            --debug --debug-workspace \
+            --description 'Undisclosed desktop app' --version 1.0.4 --package /tmp/dbg/out.rpm --name Undisclosed \
+            --maintainer 'Simon Ugorji <ugorji757@gmail.com>' --url 'https://example.com' \
+            --vendor 'Simon Ugorji' --license Apache-2.0 \
+            "$PWD/dist/linux-unpacked/=/opt/Undisclosed" \
+            "$PWD/build/icon.png=/usr/share/icons/hicolor/0x0/apps/undisclosed.png" \
+            "/tmp/dbg/u.desktop=/usr/share/applications/undisclosed.desktop" 2>&1 | grep -vE '"Running command"|"Process is running"' | tail -120
           WS=$(ls -d /tmp/package-rpm-build-* 2>/dev/null | head -1)
           echo "WS=$WS"
-          ls -la "$WS" 2>/dev/null || true
-          sed -n '1,120p' "$WS"/SPECS/*.spec 2>/dev/null || true
-          rpmbuild -bb --target x86_64-unknown-linux \
-            --define "buildroot $WS/BUILD" --define "_topdir $WS" \
-            --define "_sourcedir $WS" --define "_rpmdir $WS/RPMS" \
-            --define "_tmppath /tmp" "$WS"/SPECS/*.spec 2>&1 | tail -80
+          ls -la "$WS" 2>/dev/null | head -20
+          sed -n '1,140p' "$WS"/SPECS/*.spec 2>/dev/null
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
