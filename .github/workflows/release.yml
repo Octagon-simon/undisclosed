@@ -46,8 +46,6 @@ concurrency:
 jobs:
   package:
     name: package (${{ matrix.os }})
-    # TEMPORARY DEBUG: ubuntu only.
-    if: matrix.os == 'ubuntu-latest'
     runs-on: ${{ matrix.os }}
     # `theia download:plugins` resolves extension packs over sockets with no
     # timeout; on the Intel macOS runner it once wedged for 1h30m+ (its log stopped
@@ -67,9 +65,9 @@ jobs:
           #   find VS could not find a version of Visual Studio 2017 or newer
           # and @theia/ffmpeg's binding.gyp (win-ffmpeg.c) build dies with
           # "Could not find any Visual Studio installation to use".
-          - os: windows-2022 # x64
-          - os: macos-15 # Apple Silicon (arm64)
-          - os: macos-15-intel # Intel (x64)
+          # - os: windows-2022 # x64
+          # - os: macos-15 # Apple Silicon (arm64)
+          # - os: macos-15-intel # Intel (x64)
     env:
       # Don't install git hooks on CI (husky runs on `npm ci` via `prepare`).
       HUSKY: "0"
@@ -203,6 +201,10 @@ jobs:
         if: failure()
         shell: bash
         run: |
+          df -h / /tmp || true
+          du -sh /home/runner/work/undisclosed/undisclosed/apps/desktop/dist 2>/dev/null || true
+          ulimit -a || true
+          id || true
           WS=$(ls -d /tmp/package-rpm-build-* 2>/dev/null | head -1)
           echo "WS=$WS"
           ls -la "$WS" 2>/dev/null || true
