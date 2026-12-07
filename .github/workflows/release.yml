@@ -46,6 +46,8 @@ concurrency:
 jobs:
   package:
     name: package (${{ matrix.os }})
+    # TEMPORARY DEBUG: ubuntu only.
+    if: matrix.os == 'ubuntu-latest'
     runs-on: ${{ matrix.os }}
     # `theia download:plugins` resolves extension packs over sockets with no
     # timeout; on the Intel macOS runner it once wedged for 1h30m+ (its log stopped
@@ -196,6 +198,19 @@ jobs:
           # USE_HARD_LINKS=false). Real copies overwrite instead. This is what
           # failed the Intel macOS package step on @babel/runtime/LICENSE.
           USE_HARD_LINKS: "false"
+
+      - name: Dump rpmbuild error
+        if: failure()
+        shell: bash
+        run: |
+          WS=$(ls -d /tmp/package-rpm-build-* 2>/dev/null | head -1)
+          echo "WS=$WS"
+          ls -la "$WS" 2>/dev/null || true
+          sed -n '1,120p' "$WS"/SPECS/*.spec 2>/dev/null || true
+          rpmbuild -bb --target x86_64-unknown-linux \
+            --define "buildroot $WS/BUILD" --define "_topdir $WS" \
+            --define "_sourcedir $WS" --define "_rpmdir $WS/RPMS" \
+            --define "_tmppath /tmp" "$WS"/SPECS/*.spec 2>&1 | tail -80
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

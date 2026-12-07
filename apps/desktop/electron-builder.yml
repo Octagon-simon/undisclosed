@@ -103,6 +103,8 @@ win:
     - nsis
 
 linux:
+  # TEMPORARY DEBUG: keep the fpm workspace so the rpmbuild error can be read.
+  fpm: ["--debug-workspace"]
   # rpm is packaged by electron-builder's fpm, which shells out to rpmbuild, so
   # the build host needs the `rpm` package (CI installs it before packaging).
   target:
