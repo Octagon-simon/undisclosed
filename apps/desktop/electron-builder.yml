@@ -103,9 +103,12 @@ win:
     - nsis
 
 linux:
+  # rpm is packaged by electron-builder's fpm, which shells out to rpmbuild, so
+  # the build host needs the `rpm` package (CI installs it before packaging).
   target:
     - AppImage
     - deb
+    - rpm
   category: Development
   # The .deb target requires a maintainer. Without one electron-builder fails
   # with "Please specify author 'email' in the application package.json" at the

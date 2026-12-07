@@ -117,11 +117,13 @@ jobs:
       #     pkg-config for X11/xkbfile. The Ubuntu runner lacks those headers, so
       #     `npm install` in apps/desktop dies with
       #     "Package 'x11', required by 'virtual:world', not found".
-      - name: Install Linux native build deps (X11/xkbfile for native-keymap)
+      #     `rpm` also matters: the rpm target is packaged by a bundled fpm that
+      #     shells out to rpmbuild, which Ubuntu does not ship by default.
+      - name: Install Linux build deps (X11/xkbfile for native-keymap, rpmbuild for rpm)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libx11-dev libxkbfile-dev libsecret-1-dev
+          sudo apt-get install -y libx11-dev libxkbfile-dev libsecret-1-dev rpm
 
       # 2) Root deps. These also supply tsc (via @theia/cli) used to compile the
       #    packages/* Theia extensions during the desktop build.
@@ -205,6 +207,7 @@ jobs:
           path: |
             apps/desktop/dist/*.AppImage
             apps/desktop/dist/*.deb
+            apps/desktop/dist/*.rpm
             apps/desktop/dist/*.exe
             apps/desktop/dist/*.dmg
             apps/desktop/dist/*.zip

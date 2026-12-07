@@ -143,6 +143,7 @@
     "dist": "npm run rebuild && npm run download:plugins && npm run build && npm run package",
     "dist:mac": "npm run rebuild && npm run download:plugins && npm run build && npm run package -- --mac dmg zip",
     "dist:win": "npm run rebuild && npm run download:plugins && npm run build && npm run package -- --win nsis",
-    "dist:linux": "npm run rebuild && npm run download:plugins && npm run build && npm run package -- --linux AppImage deb"
+    "dist:linux": "npm run rebuild && npm run download:plugins && npm run build && npm run package -- --linux AppImage deb rpm",
+    "dist:rpm": "npm run rebuild && npm run download:plugins && npm run build && npm run package -- --linux rpm --x64"
   }
 }

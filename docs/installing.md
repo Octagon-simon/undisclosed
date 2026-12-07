@@ -31,6 +31,7 @@ release and look under **Assets**.
 | Windows | the `.exe` (a setup installer) |
 | Linux, most distros (portable) | the `.AppImage` |
 | Linux (Debian/Ubuntu, installs system-wide) | the `.deb` |
+| Linux (Fedora 40 or newer, x86_64, installs system-wide) | the `.rpm` |
 
 If you are not sure which macOS chip you have: Apple menu → **About This Mac**.
 "M1"/"M2"/"M3"/"M4" (or "Apple M…") means Apple Silicon; "Intel" means the other
@@ -116,6 +117,43 @@ Use the file that matches how you like to install things.
    ```
 4. Launch **Undisclosed** from your applications menu, or run `undisclosed` in a
    terminal.
+
+### .rpm (Fedora, x86_64)
+
+1. Download the `.rpm`. Its name ends in `x86_64.rpm`; the part in the middle is
+   the version. This is the only Fedora file we publish, and it is for 64-bit
+   Intel/AMD machines, not ARM.
+2. Install it:
+   ```bash
+   sudo dnf install ./Undisclosed-*.rpm
+   ```
+   Keep the `./` in front of the filename. `dnf` treats a bare name as a package
+   to download, so without it you may get "no match" instead of an install.
+3. Launch **Undisclosed** from your applications menu, or run `undisclosed` in a
+   terminal.
+4. To remove it later:
+   ```bash
+   sudo dnf remove Undisclosed
+   ```
+
+Two things worth knowing before you install:
+
+- **Fedora 40 or newer.** The package is built on Ubuntu 24.04, so the app
+  bundles expect glibc 2.39 or later. Fedora 40 has it; Fedora 39 and older do
+  not, and the app will fail to start. The `.AppImage` ships the same binaries,
+  so it has the same floor: on Fedora 39 or older, upgrade or build from source
+  (see `docs/PACKAGING.md`).
+- **The package declares no library dependencies.** electron-builder only adds a
+  dependency list when the config asks for one, and ours doesn't, so `dnf` will
+  not pull anything in alongside it. A normal Fedora Workstation already has
+  what Electron needs. If a library is genuinely missing, the app exits right
+  away and running `undisclosed` in a terminal prints the missing library name;
+  install the package that provides it and try again.
+
+The install puts the app in `/opt/Undisclosed`, with a `/usr/bin/undisclosed`
+symlink, a desktop entry, and icons, the same way the `.deb` does. The package is
+**unsigned**, but Fedora does not GPG-check a local file passed to `dnf install`,
+so you will not be prompted about a signature.
 
 ---
 
