@@ -56,7 +56,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest # x64
+          # Pin Linux to 24.04 (rpm 4.18). Newer images ship rpm 6, which computes
+          # its own buildroot and ignores the define fpm 1.9.3 passes, so every
+          # payload file fails as "File not found".
+          - os: ubuntu-24.04 # x64
           # Pin Windows to the 2022 image (VS 2022 toolchain). Do NOT use
           # windows-latest: its image now ships Visual Studio 18, which the
           # bundled node-gyp 9.4.1 cannot parse. It reports
