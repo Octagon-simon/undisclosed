@@ -123,7 +123,3 @@ linux:
   # (and the deb would also have missed the upload-artifact dist/*.deb glob).
   # Force a flat, unscoped artifact name.
   artifactName: "${productName}-${version}-${arch}.${ext}"
-
-rpm:
-  # TEMPORARY DEBUG: keep fpm's workspace and log every child command.
-  fpm: ["--debug", "--debug-workspace"]
