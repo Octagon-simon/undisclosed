@@ -86,6 +86,7 @@ from app.agent.toolkit.twitter_toolkit import TwitterToolkit
 from app.agent.toolkit.web_deploy_toolkit import WebDeployToolkit
 from app.agent.toolkit.web_fetch_toolkit import WebFetchToolkit
 from app.agent.toolkit.whatsapp_toolkit import WhatsAppToolkit
+from app.agent.tools import connect_mcp_toolkit
 from app.component.environment import env
 from app.hands.interface import IHands
 from app.model.chat import Chat
@@ -1187,16 +1188,14 @@ async def assemble_single_agent_toolkits(
         mcp_config = _mcp_config(options, hands)
         if mcp_config is not None:
             mcp_options = {
-                "config_dict": mcp_config,
                 "timeout": 180,
                 "per_client_timeout": MCP_CONNECT_TIMEOUT_S,
                 "max_retries": 0,
                 **_options(config, "mcp"),
             }
-            toolkit = MCPToolkit(**mcp_options)
             mcp_started = time.perf_counter()
             try:
-                await toolkit.connect()
+                toolkit = await connect_mcp_toolkit(mcp_config, **mcp_options)
             except Exception:
                 logger.error("Failed to connect MCPToolkit", exc_info=True)
             else:

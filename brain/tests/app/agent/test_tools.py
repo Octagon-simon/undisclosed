@@ -1,4 +1,5 @@
 # ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+# Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
@@ -16,10 +17,21 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.agent.tools import get_mcp_tools, get_toolkits
+from app.agent.tools import (
+    disconnect_mcp_toolkits,
+    get_mcp_tools,
+    get_toolkits,
+    reset_mcp_toolkits,
+)
 from app.model.chat import McpServers
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _clear_mcp_toolkit_cache():
+    yield
+    reset_mcp_toolkits()
 
 
 class TestToolkitFunctions:
@@ -185,3 +197,80 @@ class TestMcpTools:
 
         with pytest.raises((KeyError, TypeError)):
             await get_mcp_tools(mcp_servers)
+
+    @pytest.mark.asyncio
+    async def test_get_mcp_tools_reuses_connected_toolkit(self):
+        """Repeated calls with the same config must not spawn a second server."""
+        mcp_servers: McpServers = {
+            "mcpServers": {"asana": {"command": "npx", "args": ["mcp-remote"]}}
+        }
+        mock_tools = [MagicMock()]
+
+        with patch("app.agent.tools.MCPToolkit") as mock_mcp_toolkit:
+            instance = MagicMock()
+            instance.is_connected = True
+            instance.connect = AsyncMock()
+            instance.disconnect = AsyncMock()
+            instance.get_tools.return_value = mock_tools
+            mock_mcp_toolkit.return_value = instance
+
+            first = await get_mcp_tools(mcp_servers)
+            second = await get_mcp_tools(mcp_servers)
+
+            assert first == mock_tools
+            assert second == mock_tools
+            mock_mcp_toolkit.assert_called_once()
+            instance.connect.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_get_mcp_tools_reconnects_when_connection_drops(self):
+        """A dropped connection is replaced instead of reused."""
+        mcp_servers: McpServers = {
+            "mcpServers": {"asana": {"command": "npx", "args": ["mcp-remote"]}}
+        }
+        mock_tools = [MagicMock()]
+
+        with patch("app.agent.tools.MCPToolkit") as mock_mcp_toolkit:
+            first = MagicMock()
+            first.is_connected = True
+            first.connect = AsyncMock()
+            first.disconnect = AsyncMock()
+            first.get_tools.return_value = mock_tools
+
+            second = MagicMock()
+            second.is_connected = True
+            second.connect = AsyncMock()
+            second.disconnect = AsyncMock()
+            second.get_tools.return_value = mock_tools
+
+            mock_mcp_toolkit.side_effect = [first, second]
+
+            await get_mcp_tools(mcp_servers)
+            first.is_connected = False
+            await get_mcp_tools(mcp_servers)
+
+            assert mock_mcp_toolkit.call_count == 2
+            second.connect.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_disconnect_mcp_toolkits_closes_cached_connections(self):
+        """Shutdown closes the cached MCP connections and clears the cache."""
+        mcp_servers: McpServers = {
+            "mcpServers": {"asana": {"command": "npx", "args": ["mcp-remote"]}}
+        }
+
+        with patch("app.agent.tools.MCPToolkit") as mock_mcp_toolkit:
+            instance = MagicMock()
+            instance.is_connected = True
+            instance.connect = AsyncMock()
+            instance.disconnect = AsyncMock()
+            instance.get_tools.return_value = []
+            mock_mcp_toolkit.return_value = instance
+
+            await get_mcp_tools(mcp_servers)
+            await disconnect_mcp_toolkits()
+
+            instance.disconnect.assert_awaited_once()
+
+            await get_mcp_tools(mcp_servers)
+            assert mock_mcp_toolkit.call_count == 2

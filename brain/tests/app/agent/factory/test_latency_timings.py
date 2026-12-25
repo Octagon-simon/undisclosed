@@ -59,10 +59,15 @@ async def test_mcp_connect_latency_line(
         def __init__(self, **kwargs):
             pass
 
+        is_connected = True
+
         async def connect(self):
             await asyncio.sleep(0.05)
 
-    monkeypatch.setattr(ta_mod, "MCPToolkit", FakeToolkit)
+        async def disconnect(self):
+            pass
+
+    monkeypatch.setattr("app.agent.tools.MCPToolkit", FakeToolkit)
     monkeypatch.setattr(
         ta_mod, "_mcp_tools_by_server", lambda toolkit, cfg: {"Fake": [1, 2, 3]}
     )
@@ -80,6 +85,10 @@ async def test_mcp_connect_latency_line(
     assert lines, "no [latency] line emitted"
     assert "mcp connect" in lines[0]
     assert "1/1 servers, 3 tools" in lines[0]
+
+    from app.agent.tools import reset_mcp_toolkits
+
+    reset_mcp_toolkits()
 
 
 @pytest.mark.asyncio

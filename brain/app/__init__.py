@@ -74,11 +74,49 @@ async def _lifespan(_app: FastAPI):
     _start_loop_watchdog()
     _start_hybrid_job_recovery()
     _start_slack_socket_mode()
+    await _sweep_stale_browsers()
     try:
         yield
     finally:
         _stop_slack_socket_mode()
+        await _terminate_managed_browsers()
+        await _disconnect_mcp_toolkits()
         _stop_loop_watchdog()
+
+
+async def _sweep_stale_browsers() -> None:
+    try:
+        import asyncio
+
+        from app.utils.browser_launcher import sweep_stale_browsers
+
+        await asyncio.to_thread(sweep_stale_browsers)
+    except Exception:  # noqa: BLE001 - never block boot
+        logging.getLogger("main").warning(
+            "Stale browser sweep failed", exc_info=True
+        )
+
+
+async def _terminate_managed_browsers() -> None:
+    try:
+        import asyncio
+
+        from app.utils.browser_launcher import terminate_launched_browsers
+
+        await asyncio.to_thread(terminate_launched_browsers)
+    except Exception:  # noqa: BLE001 - shutdown must never raise
+        pass
+
+
+async def _disconnect_mcp_toolkits() -> None:
+    try:
+        import asyncio
+
+        from app.agent.tools import disconnect_mcp_toolkits
+
+        await asyncio.wait_for(disconnect_mcp_toolkits(), timeout=10)
+    except Exception:  # noqa: BLE001 - shutdown must never raise
+        pass
 
 
 def _start_loop_watchdog() -> None:

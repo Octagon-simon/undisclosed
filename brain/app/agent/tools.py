@@ -14,6 +14,7 @@
 # ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
 
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -135,6 +136,72 @@ async def get_toolkits(
     return res
 
 
+_mcp_toolkits: dict[str, tuple[asyncio.AbstractEventLoop, MCPToolkit]] = {}
+_mcp_connect_locks: dict[str, asyncio.Lock] = {}
+
+
+def _mcp_config_key(config_dict: dict) -> str:
+    return json.dumps(config_dict, sort_keys=True, default=str)
+
+
+async def connect_mcp_toolkit(
+    config_dict: dict,
+    *,
+    connect_timeout: float | None = None,
+    **toolkit_options,
+) -> MCPToolkit:
+    """Connect one MCPToolkit per server config and reuse the live connection."""
+    key = _mcp_config_key(config_dict)
+    lock = _mcp_connect_locks.setdefault(key, asyncio.Lock())
+    async with lock:
+        loop = asyncio.get_running_loop()
+        cached = _mcp_toolkits.get(key)
+        if cached is not None:
+            cached_loop, toolkit = cached
+            if cached_loop is loop and toolkit.is_connected:
+                return toolkit
+            _mcp_toolkits.pop(key, None)
+
+        options = {
+            "config_dict": config_dict,
+            "timeout": 180,
+            **toolkit_options,
+        }
+        toolkit = MCPToolkit(**options)
+        try:
+            if connect_timeout is not None:
+                await asyncio.wait_for(
+                    toolkit.connect(), timeout=connect_timeout
+                )
+            else:
+                await toolkit.connect()
+        except BaseException:
+            try:
+                await asyncio.wait_for(toolkit.disconnect(), timeout=5)
+            except Exception:
+                pass
+            raise
+        _mcp_toolkits[key] = (loop, toolkit)
+        return toolkit
+
+
+async def disconnect_mcp_toolkits() -> None:
+    """Close cached MCP connections so their stdio servers exit with the brain."""
+    entries = list(_mcp_toolkits.values())
+    _mcp_toolkits.clear()
+    for _loop, toolkit in entries:
+        try:
+            await asyncio.wait_for(toolkit.disconnect(), timeout=5)
+        except Exception:
+            logger.warning("MCP toolkit disconnect failed", exc_info=True)
+
+
+def reset_mcp_toolkits() -> None:
+    """Drop cached MCP toolkits without closing them (tests only)."""
+    _mcp_toolkits.clear()
+    _mcp_connect_locks.clear()
+
+
 async def get_mcp_tools(
     mcp_server: McpServers,
     hands: IHands | None = None,
@@ -195,14 +262,12 @@ async def get_mcp_tools(
         else env("MCP_CONNECT_TIMEOUT", "90")
     )
 
-    mcp_toolkit = None
     try:
-        mcp_toolkit = MCPToolkit(config_dict=config_dict, timeout=180)
         try:
-            await asyncio.wait_for(
-                mcp_toolkit.connect(), timeout=connect_timeout
+            mcp_toolkit = await connect_mcp_toolkit(
+                config_dict, connect_timeout=connect_timeout
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning(
                 "MCP connect exceeded %.0fs — a server is likely awaiting "
                 "interactive OAuth we can't complete here (headless=%s). "
@@ -211,10 +276,6 @@ async def get_mcp_tools(
                 connect_timeout,
                 _headless(),
             )
-            try:
-                await asyncio.wait_for(mcp_toolkit.disconnect(), timeout=5)
-            except Exception:
-                pass  # never let cleanup block the turn either
             return []
 
         logger.info(
