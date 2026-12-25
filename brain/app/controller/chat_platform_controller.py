@@ -31,6 +31,7 @@ import asyncio
 import json
 import logging
 import os
+import threading
 import uuid
 from pathlib import Path
 from typing import Any
@@ -224,6 +225,33 @@ def _folder_conversation_ids_for_space(space_id: str) -> set[str]:
     return set()
 
 
+_HISTORY_CACHE_LOCK = threading.Lock()
+_history_cache: dict[str, Any] = {"fingerprint": None, "items": []}
+
+
+def _turn_store_fingerprint(root: Path) -> tuple:
+    """Cheap stat-only snapshot of every turn file, to detect a stale cache.
+
+    Reading the turn JSON is ~20x slower than stat-ing the files, so the cache
+    key comes from names, mtimes and sizes only.
+    """
+    entries: list[tuple] = []
+    for chat_dir in sorted(root.iterdir()):
+        if not chat_dir.is_dir():
+            continue
+        files: list[tuple] = []
+        for p in chat_dir.glob("turn_*.json"):
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            files.append((p.name, st.st_mtime_ns, st.st_size))
+        if files:
+            files.sort()
+            entries.append((chat_dir.name, tuple(files)))
+    return tuple(entries)
+
+
 def _build_history_items() -> list[dict]:
     """
     Project HistoryTask records from the persisted turn store.
@@ -231,74 +259,80 @@ def _build_history_items() -> list[dict]:
     Each chat directory under ~/.undisclosed/turns/ is treated as one task entry;
     its question comes from the first userMessage, timestamps from file mtime,
     status = 2 (done). Schema matches agent-ui/src/types/history.d.ts.
+
+    The full scan parses every turn file, so results are cached until the turn
+    store changes. Run from a worker thread; it must not block the event loop.
     """
     root = _turns_root()
-    items: list[dict] = []
     if not root.exists():
-        return items
+        return []
+    with _HISTORY_CACHE_LOCK:
+        fingerprint = (str(root), _turn_store_fingerprint(root))
+        if _history_cache["fingerprint"] == fingerprint:
+            return list(_history_cache["items"])
 
-    for chat_dir in sorted(root.iterdir()):
-        if not chat_dir.is_dir():
-            continue
-        chat_id = chat_dir.name.replace("_", "/")
-        files = _iter_turn_files(chat_dir)
-        if not files:
-            continue
+        items: list[dict] = []
+        for chat_dir in sorted(root.iterdir()):
+            if not chat_dir.is_dir():
+                continue
+            chat_id = chat_dir.name.replace("_", "/")
 
-        opening_prompt = ""
-        created_at = None
-        updated_at = None
-        total_tokens = 0
-        # Earliest-first so the opening prompt really is the conversation's first
-        # turn (file order is not chronological).
-        for p in sorted(files, key=os.path.getmtime):
-            data = _load_json(p) or {}
-            um = data.get("userMessage") or {}
-            content = (um.get("content") or "").strip()
-            if content and not opening_prompt:
-                opening_prompt = content
-            # Token usage persisted with each turn is the conversation's running
-            # (cumulative) total at that point, so the MAX across turns is the
-            # final conversation total. Older turns without it contribute 0.
-            total_tokens = max(total_tokens, int(data.get("tokens") or 0))
-            st = os.path.getmtime(p)
-            iso = _iso(st)
-            if created_at is None or iso < created_at:
-                created_at = iso
-            if updated_at is None or iso > updated_at:
-                updated_at = iso
+            turns: list[tuple[float, str, int]] = []
+            for p in chat_dir.glob("turn_*.json"):
+                try:
+                    mtime = p.stat().st_mtime
+                except OSError:
+                    continue
+                data = _load_json(p) or {}
+                um = data.get("userMessage") or {}
+                content = (um.get("content") or "").strip()
+                # Token usage persisted with each turn is the conversation's
+                # running total, so the max across turns is the final total.
+                turns.append((mtime, content, int(data.get("tokens") or 0)))
+            if not turns:
+                continue
 
-        # Human-readable label from the opening prompt (first line, trimmed) —
-        # never the raw chat id like "1788447783606-908".
-        title = opening_prompt.splitlines()[0][:80] if opening_prompt else ""
-        conversation_label = title or "Untitled conversation"
+            # earliest-first so the opening prompt is the conversation's first turn
+            turns.sort(key=lambda t: t[0])
+            opening_prompt = next((c for _, c, _ in turns if c), "")
+            total_tokens = max(toks for _, _, toks in turns)
+            created_at = _iso(turns[0][0])
+            updated_at = _iso(turns[-1][0])
 
-        items.append(
-            {
-                "id": len(items) + 1,
-                "task_id": chat_id,
-                "project_id": chat_id,
-                "space_id": _local_space_id(),
-                "question": opening_prompt or conversation_label,
-                "language": "",
-                "model_platform": "",
-                "model_type": "",
-                "max_retries": 3,
-                "project_name": conversation_label,
-                "summary": None,
-                "tokens": total_tokens,
-                "status": 2,  # ChatStatus.done
-                "created_at": created_at,
-                "updated_at": updated_at,
-            }
-        )
+            # Human-readable label from the opening prompt (first line, trimmed) —
+            # never the raw chat id like "1788447783606-908".
+            title = opening_prompt.splitlines()[0][:80] if opening_prompt else ""
+            conversation_label = title or "Untitled conversation"
 
-    # newest first
-    items.sort(key=lambda t: (t.get("created_at") or ""), reverse=True)
-    # assign stable sequential ids after sort
-    for idx, t in enumerate(items, start=1):
-        t["id"] = idx
-    return items
+            items.append(
+                {
+                    "id": len(items) + 1,
+                    "task_id": chat_id,
+                    "project_id": chat_id,
+                    "space_id": _local_space_id(),
+                    "question": opening_prompt or conversation_label,
+                    "language": "",
+                    "model_platform": "",
+                    "model_type": "",
+                    "max_retries": 3,
+                    "project_name": conversation_label,
+                    "summary": None,
+                    "tokens": total_tokens,
+                    "status": 2,  # ChatStatus.done
+                    "created_at": created_at,
+                    "updated_at": updated_at,
+                }
+            )
+
+        # newest first
+        items.sort(key=lambda t: (t.get("created_at") or ""), reverse=True)
+        # assign stable sequential ids after sort
+        for idx, t in enumerate(items, start=1):
+            t["id"] = idx
+
+        _history_cache["fingerprint"] = fingerprint
+        _history_cache["items"] = items
+        return list(items)
 
 
 def _iso(epoch: float) -> str:
@@ -382,7 +416,7 @@ async def list_histories(
     page: int = Query(1, ge=1),
     size: int = Query(200, ge=1, le=1000),
 ):
-    items = _build_history_items()
+    items = await asyncio.to_thread(_build_history_items)
     total = len(items)
     start = (page - 1) * size
     return {
@@ -398,7 +432,7 @@ async def grouped_histories(
     include_tasks: bool = Query(True),
     space_id: str | None = Query(None),
 ):
-    items = _build_history_items()
+    items = await asyncio.to_thread(_build_history_items)
     if space_id and not _is_personal_space_id(space_id):
         if space_id.startswith("folder_"):
             # Folder Space: scope to the conversations bound to that folder (the
@@ -450,7 +484,8 @@ async def grouped_history_project(project_id: str, include_tasks: bool = Query(T
             "average_tokens_per_task": 0,
         }
         return g
-    items = [t for t in _build_history_items() if t["project_id"] == project_id]
+    all_items = await asyncio.to_thread(_build_history_items)
+    items = [t for t in all_items if t["project_id"] == project_id]
     groups = _group_items(items)
     g = groups[0] if groups else {}
     if not include_tasks:
@@ -481,7 +516,7 @@ async def search_chat_history(
 
 @router.get("/chat/history/{history_id}")
 async def get_history(history_id: str):
-    items = _build_history_items()
+    items = await asyncio.to_thread(_build_history_items)
     # accept both numeric id and task_id / project_id
     for t in items:
         if (

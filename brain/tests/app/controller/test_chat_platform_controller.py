@@ -1,4 +1,5 @@
 # ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+# Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
@@ -13,6 +14,7 @@
 # ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
 
 import pytest
+import json
 from pathlib import Path
 
 from app.controller import chat_platform_controller
@@ -229,3 +231,41 @@ async def test_providers_report_capabilities(mock_home):
 
     one = await get_provider(by_model["gpt-4o"]["id"])
     assert one["capabilities"] == ["vision"]
+
+
+def test_history_items_cached_until_turn_files_change(tmp_path, monkeypatch):
+    turns = tmp_path / "turns"
+    chat = turns / "chat-1"
+    chat.mkdir(parents=True)
+    (chat / "turn_1.json").write_text(
+        json.dumps({"userMessage": {"content": "first turn"}, "tokens": 3}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(chat_platform_controller, "_turns_root", lambda: turns)
+
+    reads: list[Path] = []
+    real_load = chat_platform_controller._load_json
+    monkeypatch.setattr(
+        chat_platform_controller,
+        "_load_json",
+        lambda p: reads.append(p) or real_load(p),
+    )
+
+    first = chat_platform_controller._build_history_items()
+    assert [i["question"] for i in first] == ["first turn"]
+    assert len(reads) == 1
+
+    # unchanged store -> served from cache, no turn files re-parsed
+    second = chat_platform_controller._build_history_items()
+    assert [i["question"] for i in second] == ["first turn"]
+    assert len(reads) == 1
+
+    # a new turn file invalidates the cache
+    (chat / "turn_2.json").write_text(
+        json.dumps({"userMessage": {"content": "second turn"}, "tokens": 5}),
+        encoding="utf-8",
+    )
+    third = chat_platform_controller._build_history_items()
+    assert third[0]["question"] == "first turn"
+    assert third[0]["tokens"] == 5
+    assert len(reads) == 3

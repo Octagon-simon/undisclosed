@@ -37,6 +37,7 @@ off `/api/v1/spaces*`, not `/api/v1/chat/histories`). Response shapes match
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -357,7 +358,7 @@ async def list_space_projects(space_id: str):
     """proxyFetchSpaceProjects(): the conversations that belong to this Space,
     as projects. Folder Space → only that folder's conversations; legacy →
     every device conversation."""
-    items = _build_history_items()
+    items = await asyncio.to_thread(_build_history_items)
     scoped = _history_items_for_space(space_id, items) if items else items
     projects = []
     for t in scoped:

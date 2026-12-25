@@ -16,6 +16,7 @@
 import { proxyFetchGetWithTimeout } from '@/api/http';
 import { generateUniqueId } from '@/lib';
 import { getAuthEnvironmentKey } from '@/lib/authEnvironment';
+import { getOpenFolderRoot } from '@/lib/openFolder';
 import {
   getSessionNavLeadFromHistoryProject,
   type SessionNavLeadPresentation,
@@ -29,7 +30,11 @@ import {
 import type { ServerProject } from '@/service/spaceApi';
 import type { ProjectGroup } from '@/types/history';
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import {
+  createJSONStorage,
+  persist,
+  type StorageValue,
+} from 'zustand/middleware';
 import { usePageTabStore } from './pageTabStore';
 import type {
   ProjectMetadata,
@@ -105,6 +110,7 @@ interface UpsertProjectMetaOptions {
 interface SpaceStore {
   storageEnvironmentKey: string;
   activeSpaceId: string | null;
+  activeSpaceIdByWorkspaceRoot: Record<string, string>;
   spaces: Record<string, Space>;
   lastVisitedProjectBySpace: Record<string, string>;
   projectsBySpaceId: Record<string, Record<string, SpaceProjectMeta>>;
@@ -168,6 +174,7 @@ const emptyEnvironmentScopedSpaceState = (): Pick<
   SpaceStore,
   | 'storageEnvironmentKey'
   | 'activeSpaceId'
+  | 'activeSpaceIdByWorkspaceRoot'
   | 'spaces'
   | 'lastVisitedProjectBySpace'
   | 'projectsBySpaceId'
@@ -176,6 +183,7 @@ const emptyEnvironmentScopedSpaceState = (): Pick<
 > => ({
   storageEnvironmentKey: getAuthEnvironmentKey(),
   activeSpaceId: null,
+  activeSpaceIdByWorkspaceRoot: {},
   spaces: {},
   lastVisitedProjectBySpace: {},
   projectsBySpaceId: {},
@@ -186,19 +194,245 @@ const emptyEnvironmentScopedSpaceState = (): Pick<
 const spaceStoreEnvironmentMatches = (state: Partial<SpaceStore> | undefined) =>
   state?.storageEnvironmentKey === getAuthEnvironmentKey();
 
-const canonicalUserId = (userId?: string | number | null) =>
-  userId === undefined || userId === null || userId === ''
+// the embed seeds user_id 0 while local-brain spaces are all owned by "local"
+export const canonicalUserId = (userId?: string | number | null) =>
+  userId === undefined ||
+  userId === null ||
+  userId === '' ||
+  String(userId) === '0'
     ? DEFAULT_LOCAL_USER_ID
     : String(userId);
 
 const spaceBelongsToUser = (space: Space, userId?: string | number | null) => {
   const ownerId = canonicalUserId(userId);
   if (!space.userId) return ownerId === DEFAULT_LOCAL_USER_ID;
-  return String(space.userId) === ownerId;
+  return canonicalUserId(space.userId) === ownerId;
 };
 
 export const legacySpaceIdForUser = (userId?: string | number | null) =>
   `legacy_${canonicalUserId(userId)}`;
+
+const DEFAULT_ACTIVE_SPACE_SCOPE = 'default';
+
+const activeSpaceWorkspaceKey = () =>
+  getOpenFolderRoot() || DEFAULT_ACTIVE_SPACE_SCOPE;
+
+const withActiveSpaceForCurrentRoot = (
+  byRoot: Record<string, string> | undefined,
+  activeSpaceId: string | null
+) => {
+  const next = { ...(byRoot ?? {}) };
+  const scopeKey = activeSpaceWorkspaceKey();
+  if (activeSpaceId) {
+    next[scopeKey] = activeSpaceId;
+  } else {
+    delete next[scopeKey];
+  }
+  return next;
+};
+
+type PersistedSpaceStoreState = Pick<
+  SpaceStore,
+  | 'storageEnvironmentKey'
+  | 'activeSpaceIdByWorkspaceRoot'
+  | 'spaces'
+  | 'lastVisitedProjectBySpace'
+  | 'projectsBySpaceId'
+  | 'projectIdIndex'
+> & {
+  activeSpaceId?: string | null;
+};
+
+const mergeByUpdatedAt = <T extends { updatedAt: number }>(
+  existing: Record<string, T> = {},
+  incoming: Record<string, T> = {}
+) => {
+  const merged = { ...existing };
+  for (const [id, item] of Object.entries(incoming)) {
+    const current = merged[id];
+    if (!current || item.updatedAt >= current.updatedAt) {
+      merged[id] = item;
+    }
+  }
+  return merged;
+};
+
+const collectPersistedIds = (state: Partial<PersistedSpaceStoreState>) => {
+  const projectSpaces = new Map<string, string>();
+  for (const [spaceId, projects] of Object.entries(
+    state.projectsBySpaceId ?? {}
+  )) {
+    for (const projectId of Object.keys(projects ?? {})) {
+      projectSpaces.set(projectId, spaceId);
+    }
+  }
+  return {
+    spaceIds: new Set(Object.keys(state.spaces ?? {})),
+    projectSpaces,
+    visitedSpaceIds: new Set(
+      Object.keys(state.lastVisitedProjectBySpace ?? {})
+    ),
+    activeRootKeys: new Set(
+      Object.keys(state.activeSpaceIdByWorkspaceRoot ?? {})
+    ),
+  };
+};
+
+let lastWrittenIds = collectPersistedIds({});
+
+const rememberWrittenState = (state: Partial<PersistedSpaceStoreState>) => {
+  lastWrittenIds = collectPersistedIds(state);
+};
+
+const cloneProjectMaps = (
+  source: Record<string, Record<string, SpaceProjectMeta>> = {}
+) => {
+  const copy: Record<string, Record<string, SpaceProjectMeta>> = {};
+  for (const [spaceId, projects] of Object.entries(source)) {
+    copy[spaceId] = { ...projects };
+  }
+  return copy;
+};
+
+const mergePersistedSpaceState = (
+  existing: StorageValue<PersistedSpaceStoreState>,
+  incoming: StorageValue<PersistedSpaceStoreState>
+): StorageValue<PersistedSpaceStoreState> => {
+  const existingState = existing.state;
+  const incomingState = incoming.state;
+  if (
+    !existingState ||
+    !incomingState ||
+    existingState.storageEnvironmentKey !== incomingState.storageEnvironmentKey
+  ) {
+    return incoming;
+  }
+
+  const scopeKey = activeSpaceWorkspaceKey();
+
+  const spaces = mergeByUpdatedAt(existingState.spaces, incomingState.spaces);
+  for (const spaceId of lastWrittenIds.spaceIds) {
+    if (!incomingState.spaces?.[spaceId]) delete spaces[spaceId];
+  }
+
+  const incomingProjectSpaces = new Map<string, string>();
+  for (const [spaceId, projects] of Object.entries(
+    incomingState.projectsBySpaceId ?? {}
+  )) {
+    for (const projectId of Object.keys(projects ?? {})) {
+      incomingProjectSpaces.set(projectId, spaceId);
+    }
+  }
+  const projectsBySpaceId = cloneProjectMaps(existingState.projectsBySpaceId);
+  for (const projectId of lastWrittenIds.projectSpaces.keys()) {
+    if (incomingProjectSpaces.has(projectId)) continue;
+    for (const projects of Object.values(projectsBySpaceId)) {
+      delete projects[projectId];
+    }
+  }
+  for (const [spaceId, projects] of Object.entries(
+    incomingState.projectsBySpaceId ?? {}
+  )) {
+    projectsBySpaceId[spaceId] = mergeByUpdatedAt(
+      projectsBySpaceId[spaceId],
+      projects
+    );
+  }
+  for (const [projectId, targetSpaceId] of incomingProjectSpaces) {
+    for (const [spaceId, projects] of Object.entries(projectsBySpaceId)) {
+      if (spaceId !== targetSpaceId) delete projects[projectId];
+    }
+  }
+  for (const spaceId of Object.keys(projectsBySpaceId)) {
+    if (!spaces[spaceId]) delete projectsBySpaceId[spaceId];
+  }
+
+  const projectIdIndex: Record<string, string> = {};
+  for (const [spaceId, projects] of Object.entries(projectsBySpaceId)) {
+    for (const projectId of Object.keys(projects)) {
+      projectIdIndex[projectId] = spaceId;
+    }
+  }
+  for (const [projectId, spaceId] of Object.entries(
+    incomingState.projectIdIndex ?? {}
+  )) {
+    if (projectsBySpaceId[spaceId]?.[projectId]) {
+      projectIdIndex[projectId] = spaceId;
+    }
+  }
+
+  const lastVisitedProjectBySpace: Record<string, string> = {
+    ...(existingState.lastVisitedProjectBySpace ?? {}),
+    ...(incomingState.lastVisitedProjectBySpace ?? {}),
+  };
+  for (const spaceId of lastWrittenIds.visitedSpaceIds) {
+    if (!incomingState.lastVisitedProjectBySpace?.[spaceId]) {
+      delete lastVisitedProjectBySpace[spaceId];
+    }
+  }
+  for (const spaceId of Object.keys(lastVisitedProjectBySpace)) {
+    if (!spaces[spaceId]) delete lastVisitedProjectBySpace[spaceId];
+  }
+
+  const activeSpaceIdByWorkspaceRoot: Record<string, string> = {
+    ...(existingState.activeSpaceIdByWorkspaceRoot ?? {}),
+  };
+  const incomingActiveByRoot = incomingState.activeSpaceIdByWorkspaceRoot ?? {};
+  if (incomingActiveByRoot[scopeKey]) {
+    activeSpaceIdByWorkspaceRoot[scopeKey] = incomingActiveByRoot[scopeKey];
+  } else if (lastWrittenIds.activeRootKeys.has(scopeKey)) {
+    delete activeSpaceIdByWorkspaceRoot[scopeKey];
+  }
+  for (const [rootKey, spaceId] of Object.entries(
+    activeSpaceIdByWorkspaceRoot
+  )) {
+    if (!spaces[spaceId]) delete activeSpaceIdByWorkspaceRoot[rootKey];
+  }
+
+  const mergedState: PersistedSpaceStoreState = {
+    storageEnvironmentKey: incomingState.storageEnvironmentKey,
+    activeSpaceId: incomingState.activeSpaceId ?? null,
+    activeSpaceIdByWorkspaceRoot,
+    spaces,
+    projectsBySpaceId,
+    projectIdIndex,
+    lastVisitedProjectBySpace,
+  };
+  // the single active slot only survives until root-scoped slots exist
+  if (Object.keys(activeSpaceIdByWorkspaceRoot).length > 0) {
+    delete mergedState.activeSpaceId;
+  }
+  return { ...incoming, state: mergedState };
+};
+
+const readStoredSpaceStore = (
+  raw: string | null
+): StorageValue<PersistedSpaceStoreState> | null => {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as StorageValue<PersistedSpaceStoreState>;
+  } catch {
+    return null;
+  }
+};
+
+const createSpaceStoreStorage = () => {
+  if (typeof window === 'undefined') return undefined;
+  return createJSONStorage<PersistedSpaceStoreState>(() => ({
+    getItem: (name) => window.localStorage.getItem(name),
+    setItem: (name, value) => {
+      const incoming = readStoredSpaceStore(value);
+      if (!incoming) return;
+      const existing = readStoredSpaceStore(window.localStorage.getItem(name));
+      const next = existing
+        ? mergePersistedSpaceState(existing, incoming)
+        : incoming;
+      window.localStorage.setItem(name, JSON.stringify(next));
+      if (incoming.state) rememberWrittenState(incoming.state);
+    },
+    removeItem: (name) => window.localStorage.removeItem(name),
+  }));
+};
 
 const timestampFromServer = (value?: string | null, fallback = Date.now()) => {
   if (!value) return fallback;
@@ -515,6 +749,7 @@ export const useSpaceStore = create<SpaceStore>()(
     (set, get) => ({
       storageEnvironmentKey: getAuthEnvironmentKey(),
       activeSpaceId: null,
+      activeSpaceIdByWorkspaceRoot: {},
       spaces: {},
       lastVisitedProjectBySpace: {},
       projectsBySpaceId: {},
@@ -562,13 +797,18 @@ export const useSpaceStore = create<SpaceStore>()(
           }
 
           const localLegacyId = legacySpaceIdForUser(DEFAULT_LOCAL_USER_ID);
+          const nextActiveSpaceId = pickHydratedActiveSpaceId(
+            nextSpaces,
+            state.activeSpaceId,
+            localLegacyId
+          );
           return {
             storageEnvironmentKey: getAuthEnvironmentKey(),
             spaces: nextSpaces,
-            activeSpaceId: pickHydratedActiveSpaceId(
-              nextSpaces,
-              state.activeSpaceId,
-              localLegacyId
+            activeSpaceId: nextActiveSpaceId,
+            activeSpaceIdByWorkspaceRoot: withActiveSpaceForCurrentRoot(
+              state.activeSpaceIdByWorkspaceRoot,
+              nextActiveSpaceId
             ),
             lastVisitedProjectBySpace: nextLastVisitedProjectBySpace,
             projectsBySpaceId: nextProjectsBySpaceId,
@@ -592,7 +832,8 @@ export const useSpaceStore = create<SpaceStore>()(
             return;
           }
           const ownedSpaces = serverSpaces.filter(
-            (space) => !space.userId || String(space.userId) === ownerId
+            (space) =>
+              !space.userId || canonicalUserId(space.userId) === ownerId
           );
           const activeOwnedSpaces = ownedSpaces.filter(
             (space) => space.status === 'active'
@@ -716,15 +957,46 @@ export const useSpaceStore = create<SpaceStore>()(
             for (const space of spaces) {
               nextSpaces[space.id] = space;
             }
+            const workspaceRoot = getOpenFolderRoot();
+            const workspaceRootSpaceId = workspaceRoot
+              ? Object.values(nextSpaces).find(
+                  (space) =>
+                    (space.rootPath ?? '').replace(/\/+$/, '') === workspaceRoot
+                )?.id
+              : undefined;
+            const validWorkspaceRootSpaceId =
+              workspaceRootSpaceId &&
+              nextSpaces[workspaceRootSpaceId]?.status === 'active'
+                ? workspaceRootSpaceId
+                : undefined;
+            const scopedActiveSpaceId =
+              state.activeSpaceIdByWorkspaceRoot[activeSpaceWorkspaceKey()];
+            const validScopedActiveSpaceId =
+              scopedActiveSpaceId &&
+              nextSpaces[scopedActiveSpaceId]?.status === 'active'
+                ? scopedActiveSpaceId
+                : undefined;
+            const preferredSpaceId =
+              (shouldPreferInitialBlankSpace
+                ? initialBlankSpace?.id
+                : undefined) ??
+              validWorkspaceRootSpaceId ??
+              validScopedActiveSpaceId;
+            const activeSpaceId =
+              workspaceRoot && !preferredSpaceId
+                ? null
+                : pickHydratedActiveSpaceId(
+                    nextSpaces,
+                    state.activeSpaceId,
+                    localLegacyId,
+                    preferredSpaceId
+                  );
             return {
               spaces: nextSpaces,
-              activeSpaceId: pickHydratedActiveSpaceId(
-                nextSpaces,
-                state.activeSpaceId,
-                localLegacyId,
-                shouldPreferInitialBlankSpace
-                  ? initialBlankSpace?.id
-                  : undefined
+              activeSpaceId,
+              activeSpaceIdByWorkspaceRoot: withActiveSpaceForCurrentRoot(
+                state.activeSpaceIdByWorkspaceRoot,
+                activeSpaceId
               ),
             };
           });
@@ -780,6 +1052,14 @@ export const useSpaceStore = create<SpaceStore>()(
             spaces: nextSpaces,
             activeSpaceId:
               activeSpaceId === undefined ? state.activeSpaceId : activeSpaceId,
+            ...(activeSpaceId === undefined
+              ? {}
+              : {
+                  activeSpaceIdByWorkspaceRoot: withActiveSpaceForCurrentRoot(
+                    state.activeSpaceIdByWorkspaceRoot,
+                    activeSpaceId
+                  ),
+                }),
           };
         }),
 
@@ -789,7 +1069,13 @@ export const useSpaceStore = create<SpaceStore>()(
         const existing = get().spaces[spaceId];
         if (existing) {
           if (!get().activeSpaceId) {
-            set({ activeSpaceId: spaceId });
+            set((state) => ({
+              activeSpaceId: spaceId,
+              activeSpaceIdByWorkspaceRoot: withActiveSpaceForCurrentRoot(
+                state.activeSpaceIdByWorkspaceRoot,
+                spaceId
+              ),
+            }));
           }
           return spaceId;
         }
@@ -812,13 +1098,20 @@ export const useSpaceStore = create<SpaceStore>()(
           },
         };
 
-        set((state) => ({
-          spaces: {
-            ...state.spaces,
-            [spaceId]: legacySpace,
-          },
-          activeSpaceId: state.activeSpaceId ?? spaceId,
-        }));
+        set((state) => {
+          const nextActiveSpaceId = state.activeSpaceId ?? spaceId;
+          return {
+            spaces: {
+              ...state.spaces,
+              [spaceId]: legacySpace,
+            },
+            activeSpaceId: nextActiveSpaceId,
+            activeSpaceIdByWorkspaceRoot: withActiveSpaceForCurrentRoot(
+              state.activeSpaceIdByWorkspaceRoot,
+              nextActiveSpaceId
+            ),
+          };
+        });
         return spaceId;
       },
 
@@ -855,12 +1148,17 @@ export const useSpaceStore = create<SpaceStore>()(
               set((state) => {
                 const nextSpaces = { ...state.spaces };
                 delete nextSpaces[spaceId];
+                const nextActiveSpaceId =
+                  state.activeSpaceId === spaceId
+                    ? legacySpace.id
+                    : state.activeSpaceId;
                 return {
                   spaces: nextSpaces,
-                  activeSpaceId:
-                    state.activeSpaceId === spaceId
-                      ? legacySpace.id
-                      : state.activeSpaceId,
+                  activeSpaceId: nextActiveSpaceId,
+                  activeSpaceIdByWorkspaceRoot: withActiveSpaceForCurrentRoot(
+                    state.activeSpaceIdByWorkspaceRoot,
+                    nextActiveSpaceId
+                  ),
                 };
               });
             }
@@ -1123,7 +1421,15 @@ export const useSpaceStore = create<SpaceStore>()(
             ...state.spaces,
             [id]: space,
           },
-          ...(input.setActive !== false ? { activeSpaceId: id } : {}),
+          ...(input.setActive !== false
+            ? {
+                activeSpaceId: id,
+                activeSpaceIdByWorkspaceRoot: withActiveSpaceForCurrentRoot(
+                  state.activeSpaceIdByWorkspaceRoot,
+                  id
+                ),
+              }
+            : {}),
         }));
 
         return id;
@@ -1179,6 +1485,10 @@ export const useSpaceStore = create<SpaceStore>()(
           return {
             spaces: nextSpaces,
             activeSpaceId: nextActiveSpaceId,
+            activeSpaceIdByWorkspaceRoot: withActiveSpaceForCurrentRoot(
+              state.activeSpaceIdByWorkspaceRoot,
+              nextActiveSpaceId
+            ),
             projectsBySpaceId: nextProjectsBySpaceId,
             projectIdIndex: nextProjectIdIndex,
             projectsSyncedAt: nextProjectsSyncedAt,
@@ -1289,6 +1599,10 @@ export const useSpaceStore = create<SpaceStore>()(
           );
           return {
             activeSpaceId: spaceId,
+            activeSpaceIdByWorkspaceRoot: withActiveSpaceForCurrentRoot(
+              state.activeSpaceIdByWorkspaceRoot,
+              spaceId
+            ),
             spaces: pruned.spaces,
             lastVisitedProjectBySpace: pruned.lastVisitedProjectBySpace,
           };
@@ -1469,6 +1783,37 @@ export const useSpaceStore = create<SpaceStore>()(
     {
       name: 'eigent-space-store',
       version: SPACE_STORE_PERSIST_VERSION,
+      storage: createSpaceStoreStorage(),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState ??
+          {}) as Partial<PersistedSpaceStoreState>;
+        if (!spaceStoreEnvironmentMatches(persisted)) {
+          return currentState;
+        }
+        rememberWrittenState(persisted);
+        const scopeKey = activeSpaceWorkspaceKey();
+        const activeSpaceIdByWorkspaceRoot =
+          persisted.activeSpaceIdByWorkspaceRoot ?? {};
+        const hasRootScopes =
+          Object.keys(activeSpaceIdByWorkspaceRoot).length > 0;
+        const scopedActiveSpaceId = activeSpaceIdByWorkspaceRoot[scopeKey];
+        const validScopedActiveSpaceId =
+          scopedActiveSpaceId && persisted.spaces?.[scopedActiveSpaceId]
+            ? scopedActiveSpaceId
+            : null;
+        const legacyActiveSpaceId =
+          !hasRootScopes &&
+          persisted.activeSpaceId &&
+          persisted.spaces?.[persisted.activeSpaceId]
+            ? persisted.activeSpaceId
+            : null;
+        return {
+          ...currentState,
+          ...persisted,
+          activeSpaceIdByWorkspaceRoot,
+          activeSpaceId: validScopedActiveSpaceId ?? legacyActiveSpaceId,
+        } as SpaceStore;
+      },
       migrate: (persistedState) => {
         const state = persistedState as Partial<SpaceStore> | undefined;
         if (!state) return persistedState as SpaceStore;
@@ -1489,6 +1834,7 @@ export const useSpaceStore = create<SpaceStore>()(
           ...state,
           storageEnvironmentKey: getAuthEnvironmentKey(),
           activeSpaceId: state.activeSpaceId ?? null,
+          activeSpaceIdByWorkspaceRoot: state.activeSpaceIdByWorkspaceRoot ?? {},
           spaces: prunedSpaces.spaces,
           lastVisitedProjectBySpace: prunedSpaces.lastVisitedProjectBySpace,
           projectsBySpaceId: pruned.projectsBySpaceId,
@@ -1499,6 +1845,7 @@ export const useSpaceStore = create<SpaceStore>()(
       partialize: (state) => ({
         storageEnvironmentKey: state.storageEnvironmentKey,
         activeSpaceId: state.activeSpaceId,
+        activeSpaceIdByWorkspaceRoot: state.activeSpaceIdByWorkspaceRoot,
         spaces: state.spaces,
         lastVisitedProjectBySpace: state.lastVisitedProjectBySpace,
         projectsBySpaceId: state.projectsBySpaceId,

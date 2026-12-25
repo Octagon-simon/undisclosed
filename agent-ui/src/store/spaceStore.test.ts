@@ -13,6 +13,7 @@
 // limitations under the License.
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
 
+import { setOpenFolderRoot } from '@/lib/openFolder';
 import type { ServerProject } from '@/service/spaceApi';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getSessionPreviewSlice, usePageTabStore } from './pageTabStore';
@@ -30,9 +31,16 @@ const authStoreMock = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('@/store/authStore', () => ({
-  getAuthStore: () => authStoreMock.state,
-}));
+vi.mock('@/store/authStore', () => {
+  const state = () => authStoreMock.state;
+  return {
+    getAuthStore: state,
+    useAuthStore: Object.assign(state, {
+      getState: state,
+      persist: undefined,
+    }),
+  };
+});
 
 vi.mock('@/api/http', () => ({
   proxyFetchGet: vi.fn().mockResolvedValue({ projects: [] }),
@@ -49,6 +57,23 @@ vi.mock('@/service/spaceApi', () => ({
 vi.mock('@/service/workspaceApi', () => ({
   reconcileWorkspaceBindings: vi.fn().mockResolvedValue(undefined),
 }));
+
+const SPACE_STORE_KEY = 'eigent-space-store';
+
+type StoredSpaceState = {
+  activeSpaceId?: string | null;
+  activeSpaceIdByWorkspaceRoot?: Record<string, string>;
+  spaces?: Record<string, Space>;
+  projectsBySpaceId?: Record<string, Record<string, { id: string }>>;
+  projectIdIndex?: Record<string, string>;
+};
+
+const readStoredSpaceState = () =>
+  (
+    JSON.parse(localStorage.getItem(SPACE_STORE_KEY) ?? '{}') as {
+      state?: StoredSpaceState;
+    }
+  ).state ?? {};
 
 const makeSpace = (
   id: string,
@@ -87,6 +112,8 @@ const makeServerProject = (
 describe('spaceStore user scoping', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
+    setOpenFolderRoot(undefined);
+    localStorage.removeItem(SPACE_STORE_KEY);
     const spaceApi = await import('@/service/spaceApi');
     vi.mocked(spaceApi.proxyFetchSpaces).mockResolvedValue([]);
     vi.mocked(spaceApi.proxyFetchSpaceProjects).mockResolvedValue([]);
@@ -110,6 +137,7 @@ describe('spaceStore user scoping', () => {
     });
     useSpaceStore.setState({
       activeSpaceId: 'space_old_blank',
+      activeSpaceIdByWorkspaceRoot: {},
       spaces: {
         space_old_blank: {
           id: 'space_old_blank',
@@ -297,5 +325,159 @@ describe('spaceStore user scoping', () => {
       'space_migration_blank',
     ]);
     expect(state.activeSpaceId).toBe('space_migration_blank');
+  });
+
+  it('persists the active space per workspace root', () => {
+    useSpaceStore.setState({
+      activeSpaceId: null,
+      activeSpaceIdByWorkspaceRoot: {},
+      spaces: {
+        space_alpha: makeSpace('space_alpha', 'Alpha', 'folder', '2'),
+        space_beta: makeSpace('space_beta', 'Beta', 'folder', '2'),
+      },
+      projectsSyncedAt: {
+        space_alpha: Date.now(),
+        space_beta: Date.now(),
+      },
+    });
+
+    setOpenFolderRoot('/workspace/alpha');
+    useSpaceStore.getState().setActiveSpace('space_alpha');
+    setOpenFolderRoot('/workspace/beta');
+    useSpaceStore.getState().setActiveSpace('space_beta');
+
+    const stored = readStoredSpaceState();
+    expect(stored.activeSpaceIdByWorkspaceRoot).toEqual({
+      '/workspace/alpha': 'space_alpha',
+      '/workspace/beta': 'space_beta',
+    });
+    expect(stored.activeSpaceId).toBeUndefined();
+  });
+
+  it('merges shared maps from another window instead of replacing them', () => {
+    const envKey = useSpaceStore.getState().storageEnvironmentKey;
+    localStorage.setItem(
+      SPACE_STORE_KEY,
+      JSON.stringify({
+        state: {
+          storageEnvironmentKey: envKey,
+          activeSpaceIdByWorkspaceRoot: { '/workspace/alpha': 'space_alpha' },
+          spaces: {
+            space_alpha: makeSpace('space_alpha', 'Alpha', 'folder', '2'),
+          },
+          projectsBySpaceId: {
+            space_alpha: {
+              project_alpha: {
+                id: 'project_alpha',
+                userId: '2',
+                spaceId: 'space_alpha',
+                name: 'Alpha project',
+                status: 'active',
+                createdAt: 1,
+                updatedAt: 1,
+              },
+            },
+          },
+          projectIdIndex: { project_alpha: 'space_alpha' },
+          lastVisitedProjectBySpace: { space_alpha: 'project_alpha' },
+        },
+        version: 3,
+      })
+    );
+    setOpenFolderRoot('/workspace/beta');
+    useSpaceStore.setState({
+      activeSpaceId: null,
+      activeSpaceIdByWorkspaceRoot: {},
+      spaces: {
+        space_beta: makeSpace('space_beta', 'Beta', 'folder', '2'),
+      },
+      projectsBySpaceId: {},
+      projectIdIndex: {},
+      lastVisitedProjectBySpace: {},
+      projectsSyncedAt: { space_beta: Date.now() },
+    });
+    useSpaceStore.getState().setActiveSpace('space_beta');
+
+    const stored = readStoredSpaceState();
+    expect(Object.keys(stored.spaces ?? {}).sort()).toEqual([
+      'space_alpha',
+      'space_beta',
+    ]);
+    expect(stored.projectsBySpaceId?.space_alpha).toBeDefined();
+    expect(stored.projectIdIndex).toEqual({ project_alpha: 'space_alpha' });
+    expect(stored.activeSpaceIdByWorkspaceRoot).toEqual({
+      '/workspace/alpha': 'space_alpha',
+      '/workspace/beta': 'space_beta',
+    });
+  });
+
+  it('restores the active space for the current workspace root on rehydrate', async () => {
+    const envKey = useSpaceStore.getState().storageEnvironmentKey;
+    localStorage.setItem(
+      SPACE_STORE_KEY,
+      JSON.stringify({
+        state: {
+          storageEnvironmentKey: envKey,
+          activeSpaceIdByWorkspaceRoot: {
+            '/workspace/alpha': 'space_alpha',
+            '/workspace/beta': 'space_beta',
+          },
+          spaces: {
+            space_alpha: makeSpace('space_alpha', 'Alpha', 'folder', '2'),
+            space_beta: makeSpace('space_beta', 'Beta', 'folder', '2'),
+          },
+          projectsBySpaceId: {},
+          projectIdIndex: {},
+          lastVisitedProjectBySpace: {},
+        },
+        version: 3,
+      })
+    );
+
+    setOpenFolderRoot('/workspace/alpha');
+    await useSpaceStore.persist.rehydrate();
+    expect(useSpaceStore.getState().activeSpaceId).toBe('space_alpha');
+
+    setOpenFolderRoot('/workspace/beta');
+    await useSpaceStore.persist.rehydrate();
+    expect(useSpaceStore.getState().activeSpaceId).toBe('space_beta');
+  });
+
+  it('removes entries deleted in this window from the shared store', () => {
+    useSpaceStore.getState().deleteSpace('space_old_blank');
+
+    const stored = readStoredSpaceState();
+    expect(stored.spaces?.space_old_blank).toBeUndefined();
+    expect(stored.projectsBySpaceId?.space_old_blank).toBeUndefined();
+    expect(stored.projectIdIndex?.project_old).toBeUndefined();
+  });
+
+  it('hydrates the folder space for the open workspace root as active', async () => {
+    const spaceApi = await import('@/service/spaceApi');
+    vi.mocked(spaceApi.proxyFetchSpaces).mockResolvedValue([
+      {
+        ...makeSpace('space_alpha', 'Alpha', 'folder', '2'),
+        rootPath: '/workspace/alpha',
+      },
+      {
+        ...makeSpace('space_beta', 'Beta', 'folder', '2'),
+        rootPath: '/workspace/beta',
+      },
+    ]);
+    setOpenFolderRoot('/workspace/alpha');
+    useSpaceStore.setState({
+      activeSpaceId: 'space_beta',
+      activeSpaceIdByWorkspaceRoot: {},
+      spaces: {},
+      projectsSyncedAt: { space_alpha: Date.now() },
+    });
+
+    await useSpaceStore.getState().hydrateFromServer(2);
+
+    const state = useSpaceStore.getState();
+    expect(state.activeSpaceId).toBe('space_alpha');
+    expect(
+      state.activeSpaceIdByWorkspaceRoot['/workspace/alpha']
+    ).toBe('space_alpha');
   });
 });

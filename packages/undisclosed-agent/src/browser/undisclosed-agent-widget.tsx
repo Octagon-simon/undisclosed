@@ -516,21 +516,25 @@ export class UndisclosedAgentWidget extends BaseWidget {
     // handler no-ops until the bundle has mounted. Both events matter:
     // onWorkspaceChanged covers roots added/removed, onWorkspaceLocationChanged
     // covers opening a different workspace/folder. Disposed with the widget.
-    const pushWorkspaceRoot = async () => {
-      try {
-        this.handle?.setWorkspaceRoot(await this.workspaceRoot());
-      } catch (err) {
-        console.warn('[undisclosed-agent] workspace root sync failed', err);
-      }
-    };
     this.toDispose.push(
-      this.workspaceService.onWorkspaceChanged(() => void pushWorkspaceRoot())
+      this.workspaceService.onWorkspaceChanged(
+        () => void this.pushWorkspaceRoot()
+      )
     );
     this.toDispose.push(
       this.workspaceService.onWorkspaceLocationChanged(
-        () => void pushWorkspaceRoot()
+        () => void this.pushWorkspaceRoot()
       )
     );
+  }
+
+  /** Re-bind the panel to the folder currently open in the editor. */
+  private async pushWorkspaceRoot(): Promise<void> {
+    try {
+      this.handle?.setWorkspaceRoot(await this.workspaceRoot());
+    } catch (err) {
+      console.warn('[undisclosed-agent] workspace root sync failed', err);
+    }
   }
 
   protected override onAfterAttach(msg: Message): void {
@@ -606,6 +610,9 @@ export class UndisclosedAgentWidget extends BaseWidget {
           openLocalDataFolder: (id) => this.localData.open(id),
         },
       });
+      // the workspace can finish opening while the bundle is still loading;
+      // events fired in that window were dropped because handle was unset
+      void this.pushWorkspaceRoot();
       if (this.pendingComposerText !== undefined) {
         const pending = this.pendingComposerText;
         this.pendingComposerText = undefined;

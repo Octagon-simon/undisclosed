@@ -98,7 +98,11 @@ import { usePageTabStore } from './pageTabStore';
 import { useActiveEditorStore } from './activeEditorStore';
 import { useProjectStore } from './projectStore';
 import { getServerCapabilityStore } from './serverCapabilityStore';
-import { legacySpaceIdForUser, useSpaceStore } from './spaceStore';
+import {
+  canonicalUserId,
+  legacySpaceIdForUser,
+  useSpaceStore,
+} from './spaceStore';
 
 const API_CODE_TRIAL_LIMIT = '22';
 const CONNECTOR_GATEWAY_MCP_NAME = 'connector_gateway';
@@ -234,14 +238,10 @@ function resolveSpaceIdForProject(
     return undefined;
   }
 
-  const currentUserId =
-    authStore.user_id === undefined || authStore.user_id === null
-      ? null
-      : String(authStore.user_id);
+  const currentUserId = canonicalUserId(authStore.user_id);
   if (
-    currentUserId &&
     candidateSpace.userId &&
-    String(candidateSpace.userId) !== currentUserId
+    canonicalUserId(candidateSpace.userId) !== currentUserId
   ) {
     return undefined;
   }
