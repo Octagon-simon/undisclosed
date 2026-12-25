@@ -41,6 +41,18 @@ try:
 except Exception:  # pragma: no cover - defensive
     pass
 
+# chutes and vLLM gateways stream thinking in `delta.reasoning`, which CAMEL
+# ignores (it reads `reasoning_content`). Bridge the field on the OpenAI SDK
+# types at import so the reasoning reaches the UI. Best-effort (never raises).
+try:
+    from app.utils.reasoning_field_patch import (
+        apply as _apply_reasoning_patch,
+    )
+
+    _apply_reasoning_patch()
+except Exception:  # pragma: no cover - defensive
+    pass
+
 def _start_hybrid_job_recovery() -> None:
     """Re-run durable memory jobs stranded by a restart (memory spec §20).
 
