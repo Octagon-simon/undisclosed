@@ -21,6 +21,10 @@ import {
   UpdaterCommand,
   UpdaterState,
 } from '../electron-common/updater';
+import {
+  OPEN_PATH_BRIDGE_KEY,
+  OPEN_PATH_CHANNEL,
+} from '../electron-common/system-open';
 
 interface PreloadElectron {
   contextBridge: { exposeInMainWorld(key: string, api: unknown): void };
@@ -66,6 +70,11 @@ export function preload(): void {
       };
       ipcRenderer.on(UPDATER_STATE_CHANNEL, handler);
       return () => ipcRenderer.removeListener(UPDATER_STATE_CHANNEL, handler);
+    },
+  });
+  contextBridge.exposeInMainWorld(OPEN_PATH_BRIDGE_KEY, {
+    openPath(path: string): Promise<string> {
+      return ipcRenderer.invoke(OPEN_PATH_CHANNEL, path) as Promise<string>;
     },
   });
 }

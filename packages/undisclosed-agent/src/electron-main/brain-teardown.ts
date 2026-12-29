@@ -35,6 +35,7 @@ import * as cp from 'child_process';
 import { AgentAttentionContribution } from './agent-attention';
 import { AppUpdaterContribution } from './app-updater';
 import { MainAppBridgeContribution } from './main-app-bridge';
+import { SystemOpenContribution } from './system-open';
 
 /**
  * Resolve the process-group id of `pid`, or `undefined` on error. On POSIX a
@@ -154,6 +155,9 @@ export default new ContainerModule((bind) => {
     .inSingletonScope();
   bind(ElectronMainApplicationContribution)
     .to(AppUpdaterContribution)
+    .inSingletonScope();
+  bind(ElectronMainApplicationContribution)
+    .to(SystemOpenContribution)
     .inSingletonScope();
   if (resourcesPresent()) {
     bind(ElectronMainApplicationContribution)

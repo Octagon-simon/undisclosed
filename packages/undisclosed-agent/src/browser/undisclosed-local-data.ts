@@ -7,6 +7,7 @@ import { WindowService } from '@theia/core/lib/browser/window/window-service';
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import URI from '@theia/core/lib/common/uri';
+import { OPEN_PATH_BRIDGE_KEY } from '../electron-common/system-open';
 
 export type LocalDataFolderId =
   | 'memory'
@@ -120,6 +121,19 @@ export class LocalDataService {
       }
     } catch (err) {
       console.warn(`[undisclosed-agent] could not create ${folder.path}`, err);
+    }
+    const bridge = (
+      window as unknown as Record<
+        string,
+        { openPath?(path: string): Promise<string> } | undefined
+      >
+    )[OPEN_PATH_BRIDGE_KEY];
+    if (bridge?.openPath) {
+      const error = await bridge.openPath(folder.path);
+      if (!error) {
+        return;
+      }
+      console.warn(`[undisclosed-agent] could not open ${folder.path}`, error);
     }
     this.windowService.openNewWindow(uri.toString(), { external: true });
   }
