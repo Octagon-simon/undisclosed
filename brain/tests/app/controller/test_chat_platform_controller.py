@@ -269,3 +269,68 @@ def test_history_items_cached_until_turn_files_change(tmp_path, monkeypatch):
     assert third[0]["question"] == "first turn"
     assert third[0]["tokens"] == 5
     assert len(reads) == 3
+
+
+def test_history_scan_reparses_only_the_changed_chat(tmp_path, monkeypatch):
+    turns = tmp_path / "turns"
+    for name in ("chat-1", "chat-2"):
+        chat = turns / name
+        chat.mkdir(parents=True)
+        (chat / "turn_1.json").write_text(
+            json.dumps({"userMessage": {"content": name}, "tokens": 1}),
+            encoding="utf-8",
+        )
+    monkeypatch.setattr(chat_platform_controller, "_turns_root", lambda: turns)
+    monkeypatch.setattr(chat_platform_controller, "_home", lambda: tmp_path)
+
+    reads: list[Path] = []
+    real_load = chat_platform_controller._load_json
+    monkeypatch.setattr(
+        chat_platform_controller,
+        "_load_json",
+        lambda p: reads.append(p) or real_load(p),
+    )
+
+    chat_platform_controller._build_history_items()
+    assert len(reads) == 2
+
+    (turns / "chat-1" / "turn_2.json").write_text(
+        json.dumps({"userMessage": {"content": "chat-1"}, "tokens": 4}),
+        encoding="utf-8",
+    )
+    chat_platform_controller._build_history_items()
+    # only the chat whose files changed is parsed again
+    assert len(reads) == 4
+
+
+def test_history_items_carry_their_folder_space(tmp_path, monkeypatch):
+    turns = tmp_path / "turns"
+    for name in ("chat-1", "chat-2"):
+        chat = turns / name
+        chat.mkdir(parents=True)
+        (chat / "turn_1.json").write_text(
+            json.dumps({"userMessage": {"content": name}, "tokens": 1}),
+            encoding="utf-8",
+        )
+    (tmp_path / "folder_spaces.json").write_text(
+        json.dumps(
+            {
+                "by_root": {
+                    "/repo": {
+                        "id": "folder_abc",
+                        "conversations": {"chat-1": {"name": "chat-1"}},
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(chat_platform_controller, "_turns_root", lambda: turns)
+    monkeypatch.setattr(chat_platform_controller, "_home", lambda: tmp_path)
+
+    by_id = {
+        item["task_id"]: item
+        for item in chat_platform_controller._build_history_items()
+    }
+    assert by_id["chat-1"]["space_id"] == "folder_abc"
+    assert by_id["chat-2"]["space_id"] == chat_platform_controller._local_space_id()

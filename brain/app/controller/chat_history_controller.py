@@ -2,6 +2,7 @@
 # Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import threading
@@ -153,41 +154,39 @@ async def post_message(
     return asdict(turn)
 
 
-@router.get("/chat/{chat_id}/turns")
-async def list_turns(chat_id: str):
-    """Return ordered array of turns for a chatId."""
+def _list_turns_sync(chat_id: str) -> list[dict]:
     root = _turns_root() / str(chat_id).replace("/", "_")
     if not root.exists():
         return []
-    items: list[dict] = []
-
-    def get_turn_time(p: Path) -> float:
+    timed: list[tuple[float, dict]] = []
+    for p in root.glob("turn_*.json"):
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
-            um = data.get("userMessage") or {}
-            ca = um.get("createdAt")
-            if ca:
-                from datetime import datetime
-                try:
-                    return datetime.fromisoformat(ca.replace("Z", "+00:00")).timestamp()
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        try:
-            return p.stat().st_mtime
-        except Exception:
-            return 0.0
-
-    files = list(root.glob("turn_*.json"))
-    files.sort(key=get_turn_time)
-    for p in files:
-        try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-            items.append(data)
         except Exception:
             logger.warning("Failed to read turn file", extra={"path": str(p)}, exc_info=True)
-    return items
+            continue
+        ts = 0.0
+        try:
+            ca = (data.get("userMessage") or {}).get("createdAt")
+            if ca:
+                ts = datetime.fromisoformat(str(ca).replace("Z", "+00:00")).timestamp()
+        except Exception:
+            ts = 0.0
+        if not ts:
+            try:
+                ts = p.stat().st_mtime
+            except Exception:
+                ts = 0.0
+        timed.append((ts, data))
+    timed.sort(key=lambda t: t[0])
+    return [data for _, data in timed]
+
+
+@router.get("/chat/{chat_id}/turns")
+async def list_turns(chat_id: str):
+    """Return ordered array of turns for a chatId."""
+    # parsing every turn is file IO; keep it off the event loop
+    return await asyncio.to_thread(_list_turns_sync, chat_id)
 
 
 @router.get("/chat/{chat_id}/turns/{query_id}")

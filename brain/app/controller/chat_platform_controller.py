@@ -226,7 +226,7 @@ def _folder_conversation_ids_for_space(space_id: str) -> set[str]:
 
 
 _HISTORY_CACHE_LOCK = threading.Lock()
-_history_cache: dict[str, Any] = {"fingerprint": None, "items": []}
+_history_cache: dict[str, Any] = {"fingerprint": None, "items": [], "by_chat": {}}
 
 
 def _turn_store_fingerprint(root: Path) -> tuple:
@@ -252,6 +252,71 @@ def _turn_store_fingerprint(root: Path) -> tuple:
     return tuple(entries)
 
 
+def _folder_space_by_conversation() -> dict[str, str]:
+    """Conversation id -> folder Space id, from the folder registry."""
+    try:
+        reg = json.loads((_home() / "folder_spaces.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    space_by_conv: dict[str, str] = {}
+    for entry in (reg.get("by_root", {}) or {}).values():
+        space_id = (entry or {}).get("id")
+        if not space_id:
+            continue
+        for conv_id in ((entry or {}).get("conversations", {}) or {}):
+            space_by_conv.setdefault(str(conv_id), space_id)
+    return space_by_conv
+
+
+def _history_item_for_chat(chat_dir: Path) -> dict | None:
+    chat_id = chat_dir.name.replace("_", "/")
+
+    turns: list[tuple[float, str, int]] = []
+    for p in chat_dir.glob("turn_*.json"):
+        try:
+            mtime = p.stat().st_mtime
+        except OSError:
+            continue
+        data = _load_json(p) or {}
+        um = data.get("userMessage") or {}
+        content = (um.get("content") or "").strip()
+        # Token usage persisted with each turn is the conversation's
+        # running total, so the max across turns is the final total.
+        turns.append((mtime, content, int(data.get("tokens") or 0)))
+    if not turns:
+        return None
+
+    # earliest-first so the opening prompt is the conversation's first turn
+    turns.sort(key=lambda t: t[0])
+    opening_prompt = next((c for _, c, _ in turns if c), "")
+    total_tokens = max(toks for _, _, toks in turns)
+    created_at = _iso(turns[0][0])
+    updated_at = _iso(turns[-1][0])
+
+    # Human-readable label from the opening prompt (first line, trimmed) —
+    # never the raw chat id like "1788447783606-908".
+    title = opening_prompt.splitlines()[0][:80] if opening_prompt else ""
+    conversation_label = title or "Untitled conversation"
+
+    return {
+        "id": 0,
+        "task_id": chat_id,
+        "project_id": chat_id,
+        "space_id": "",
+        "question": opening_prompt or conversation_label,
+        "language": "",
+        "model_platform": "",
+        "model_type": "",
+        "max_retries": 3,
+        "project_name": conversation_label,
+        "summary": None,
+        "tokens": total_tokens,
+        "status": 2,  # ChatStatus.done
+        "created_at": created_at,
+        "updated_at": updated_at,
+    }
+
+
 def _build_history_items() -> list[dict]:
     """
     Project HistoryTask records from the persisted turn store.
@@ -260,8 +325,9 @@ def _build_history_items() -> list[dict]:
     its question comes from the first userMessage, timestamps from file mtime,
     status = 2 (done). Schema matches agent-ui/src/types/history.d.ts.
 
-    The full scan parses every turn file, so results are cached until the turn
-    store changes. Run from a worker thread; it must not block the event loop.
+    Results are cached per chat directory, so a turn write only reparses the
+    conversation that changed. Run from a worker thread; it must not block the
+    event loop.
     """
     root = _turns_root()
     if not root.exists():
@@ -271,56 +337,35 @@ def _build_history_items() -> list[dict]:
         if _history_cache["fingerprint"] == fingerprint:
             return list(_history_cache["items"])
 
+        previous_fingerprint = _history_cache["fingerprint"]
+        previous_by_chat = _history_cache["by_chat"]
+        previous_signatures = (
+            dict(previous_fingerprint[1])
+            if previous_fingerprint and previous_fingerprint[0] == fingerprint[0]
+            else {}
+        )
+
+        by_chat: dict[str, dict | None] = {}
+        for chat_name, signature in fingerprint[1]:
+            if (
+                previous_signatures.get(chat_name) == signature
+                and chat_name in previous_by_chat
+            ):
+                by_chat[chat_name] = previous_by_chat[chat_name]
+            else:
+                by_chat[chat_name] = _history_item_for_chat(root / chat_name)
+
+        space_by_conv = _folder_space_by_conversation()
         items: list[dict] = []
-        for chat_dir in sorted(root.iterdir()):
-            if not chat_dir.is_dir():
+        for chat_name, item in by_chat.items():
+            if not item:
                 continue
-            chat_id = chat_dir.name.replace("_", "/")
-
-            turns: list[tuple[float, str, int]] = []
-            for p in chat_dir.glob("turn_*.json"):
-                try:
-                    mtime = p.stat().st_mtime
-                except OSError:
-                    continue
-                data = _load_json(p) or {}
-                um = data.get("userMessage") or {}
-                content = (um.get("content") or "").strip()
-                # Token usage persisted with each turn is the conversation's
-                # running total, so the max across turns is the final total.
-                turns.append((mtime, content, int(data.get("tokens") or 0)))
-            if not turns:
-                continue
-
-            # earliest-first so the opening prompt is the conversation's first turn
-            turns.sort(key=lambda t: t[0])
-            opening_prompt = next((c for _, c, _ in turns if c), "")
-            total_tokens = max(toks for _, _, toks in turns)
-            created_at = _iso(turns[0][0])
-            updated_at = _iso(turns[-1][0])
-
-            # Human-readable label from the opening prompt (first line, trimmed) —
-            # never the raw chat id like "1788447783606-908".
-            title = opening_prompt.splitlines()[0][:80] if opening_prompt else ""
-            conversation_label = title or "Untitled conversation"
-
             items.append(
                 {
-                    "id": len(items) + 1,
-                    "task_id": chat_id,
-                    "project_id": chat_id,
-                    "space_id": _local_space_id(),
-                    "question": opening_prompt or conversation_label,
-                    "language": "",
-                    "model_platform": "",
-                    "model_type": "",
-                    "max_retries": 3,
-                    "project_name": conversation_label,
-                    "summary": None,
-                    "tokens": total_tokens,
-                    "status": 2,  # ChatStatus.done
-                    "created_at": created_at,
-                    "updated_at": updated_at,
+                    **item,
+                    # a conversation carries its folder's Space, not the personal
+                    # catch-all, so opening it never switches the UI to that space
+                    "space_id": space_by_conv.get(chat_name) or _local_space_id(),
                 }
             )
 
@@ -332,6 +377,7 @@ def _build_history_items() -> list[dict]:
 
         _history_cache["fingerprint"] = fingerprint
         _history_cache["items"] = items
+        _history_cache["by_chat"] = by_chat
         return list(items)
 
 
