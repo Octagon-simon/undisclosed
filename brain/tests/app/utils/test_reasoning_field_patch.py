@@ -37,3 +37,19 @@ def test_message_reasoning_field_is_exposed():
         {"role": "assistant", "content": None, "reasoning": "think"}
     )
     assert message.reasoning_content == "think"
+
+
+def test_assigning_reasoning_content_works():
+    apply()
+    message = ChatCompletionMessage.model_validate(
+        {"role": "assistant", "content": None}
+    )
+    message.reasoning_content = "from content"
+    assert message.reasoning_content == "from content"
+
+
+def test_assigning_reasoning_content_on_delta_works():
+    apply()
+    delta = ChoiceDelta.model_validate({"content": "hi"})
+    delta.reasoning_content = "from content"
+    assert delta.reasoning_content == "from content"

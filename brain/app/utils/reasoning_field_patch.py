@@ -25,13 +25,23 @@ def _reasoning_content(self: Any) -> Any:
     return extra.get("reasoning")
 
 
+def _set_reasoning_content(self: Any, value: Any) -> None:
+    extra = getattr(self, "__pydantic_extra__", None)
+    if extra is None:
+        extra = {}
+        object.__setattr__(self, "__pydantic_extra__", extra)
+    extra["reasoning_content"] = value
+
+
 def _patch(cls: type) -> bool:
     if getattr(cls, "_undisclosed_reasoning_patched", False):
         return False
     if "reasoning_content" in getattr(cls, "model_fields", {}):
         return False
     target: Any = cls
-    target.reasoning_content = property(_reasoning_content)
+    target.reasoning_content = property(
+        _reasoning_content, _set_reasoning_content
+    )
     target._undisclosed_reasoning_patched = True
     return True
 
