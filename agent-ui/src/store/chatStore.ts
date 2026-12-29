@@ -5595,7 +5595,14 @@ const chatStore = (initial?: Partial<ChatStore>) =>
         const role = message?.role;
         // Approval outcomes are transient UI notices, not transcript content.
         const transientOutcome = message?.step === AgentStep.APPROVAL_OUTCOME;
-        if ((role === 'user' || role === 'agent') && !transientOutcome) {
+        // replay rebuilds the transcript from persisted turns; persisting its
+        // synthetic copies would add a duplicate user turn on every open
+        const isReplay = get().tasks[taskId]?.type === 'replay';
+        if (
+          (role === 'user' || role === 'agent') &&
+          !transientOutcome &&
+          !isReplay
+        ) {
           const ps = useProjectStore.getState();
           const { getAllChatStores } = ps;
           const hasTask = (e: { chatStore: VanillaChatStore }) =>

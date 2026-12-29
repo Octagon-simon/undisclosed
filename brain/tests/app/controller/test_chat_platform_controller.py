@@ -334,3 +334,47 @@ def test_history_items_carry_their_folder_space(tmp_path, monkeypatch):
     }
     assert by_id["chat-1"]["space_id"] == "folder_abc"
     assert by_id["chat-2"]["space_id"] == chat_platform_controller._local_space_id()
+
+
+def test_recover_orphan_folder_bindings(tmp_path, monkeypatch):
+    turns = tmp_path / "turns"
+    orphan = turns / "chat-orphan"
+    orphan.mkdir(parents=True)
+    (orphan / "turn_1798578841039-1319.json").write_text(
+        json.dumps({"userMessage": {"content": "orphan"}}), encoding="utf-8"
+    )
+    run_dir = (
+        tmp_path
+        / "user_0"
+        / "spaces"
+        / "folder_abc"
+        / "projects"
+        / "project-1"
+        / "runs"
+        / "1798578841039-5294"
+    )
+    run_dir.mkdir(parents=True)
+    (tmp_path / "folder_spaces.json").write_text(
+        json.dumps(
+            {
+                "by_root": {
+                    "/repo": {
+                        "id": "folder_abc",
+                        "conversations": {},
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(chat_platform_controller, "_turns_root", lambda: turns)
+    monkeypatch.setattr(chat_platform_controller, "_home", lambda: tmp_path)
+
+    assert chat_platform_controller.recover_orphan_folder_bindings() == 1
+
+    reg = json.loads((tmp_path / "folder_spaces.json").read_text(encoding="utf-8"))
+    convs = reg["by_root"]["/repo"]["conversations"]
+    assert list(convs) == ["chat-orphan"]
+
+    # second run is a no-op once the conversation is bound
+    assert chat_platform_controller.recover_orphan_folder_bindings() == 0

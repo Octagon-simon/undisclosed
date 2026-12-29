@@ -208,6 +208,81 @@ def _bind_conversation_to_folder(space_id: str, project_id: str, name: str | Non
             return
 
 
+def recover_orphan_folder_bindings() -> int:
+    """Re-bind conversation folders that lost their folder entry.
+
+    A chat that started before the folder binding was written ends up in the
+    turn store without a folder, so History for that folder never lists it.
+    The project run directories record the Space and query id of every turn,
+    so match on the query id and restore the missing bindings.
+    """
+    try:
+        reg_path = _home() / "folder_spaces.json"
+        if not reg_path.exists():
+            return 0
+        reg = json.loads(reg_path.read_text(encoding="utf-8"))
+        by_root = reg.get("by_root") or {}
+        folders = {e.get("id"): e for e in by_root.values() if e.get("id")}
+        bound = {
+            cid
+            for e in by_root.values()
+            for cid in (e.get("conversations") or {})
+        }
+        root = _turns_root()
+        orphans = [
+            d for d in root.iterdir() if d.is_dir() and d.name not in bound
+        ]
+        if not orphans or not folders:
+            return 0
+
+        query_folder: dict[str, str] = {}
+        spaces_dir = _home() / "user_0" / "spaces"
+        if spaces_dir.is_dir():
+            for space_dir in spaces_dir.iterdir():
+                if space_dir.name not in folders:
+                    continue
+                projects_dir = space_dir / "projects"
+                if not projects_dir.is_dir():
+                    continue
+                for project_dir in projects_dir.iterdir():
+                    runs_dir = project_dir / "runs"
+                    if not runs_dir.is_dir():
+                        continue
+                    for run_dir in runs_dir.iterdir():
+                        query_folder.setdefault(
+                            run_dir.name.split("-", 1)[0], space_dir.name
+                        )
+        if not query_folder:
+            return 0
+
+        from datetime import datetime, timezone
+
+        recovered = 0
+        for chat_dir in orphans:
+            folder_id = None
+            for turn_file in chat_dir.glob("turn_*.json"):
+                query_key = turn_file.stem.split("_", 1)[-1].split("-", 1)[0]
+                if query_key in query_folder:
+                    folder_id = query_folder[query_key]
+                    break
+            if not folder_id:
+                continue
+            folders[folder_id].setdefault("conversations", {})[chat_dir.name] = {
+                "name": chat_dir.name,
+                "added_at": datetime.now(timezone.utc).isoformat(),
+            }
+            recovered += 1
+        if recovered:
+            tmp = reg_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(reg, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(reg_path)
+            logger.info("recovered %d orphan conversation bindings", recovered)
+        return recovered
+    except Exception:
+        logger.warning("orphan folder binding repair failed", exc_info=True)
+        return 0
+
+
 def _folder_conversation_ids_for_space(space_id: str) -> set[str]:
     """Conversation ids bound to a folder Space, read from the folder registry
     (folder_spaces.json). Keeps grouped-history scoping consistent with the

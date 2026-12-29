@@ -131,6 +131,32 @@ describe('projectStore runtime shape', () => {
     expect(firstRun?.chatStore.getState().activeTaskId).toBe('task_b');
   });
 
+  it('uses the project id as the first chat id for a project shell', () => {
+    const projectId = useProjectStore
+      .getState()
+      .createProject('Shell Project', undefined, 'project_shell');
+    useProjectStore.setState((state) => ({
+      projects: {
+        ...state.projects,
+        [projectId]: {
+          ...state.projects[projectId],
+          chatStores: {},
+          chatStoreTimestamps: {},
+          activeChatId: null,
+        },
+      },
+    }));
+
+    const run = useProjectStore
+      .getState()
+      .appendInitChatStore(projectId, 'task_shell');
+    const project = useProjectStore.getState().projects[projectId];
+
+    expect(project.activeChatId).toBe(projectId);
+    expect(Object.keys(project.chatStores)).toEqual([projectId]);
+    expect(run?.chatStore).toBe(project.chatStores[projectId]);
+  });
+
   it('stores and returns the per-project model selection', () => {
     const projectId = useProjectStore
       .getState()

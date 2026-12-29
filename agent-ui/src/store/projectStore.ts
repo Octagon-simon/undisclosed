@@ -914,7 +914,10 @@ const projectStore = create<ProjectStore>()((set, get) => ({
       return existingPrimaryChatId;
     }
 
-    const chatId = generateUniqueId();
+    // the primary chat store shares the project id, matching createProject:
+    // the brain keys turns and folder history off the chat id, so a fresh id
+    // would split a project's turns away from its own history
+    const chatId = projectId;
     const newChatStore = createChatStoreInstance();
     const now = Date.now();
 

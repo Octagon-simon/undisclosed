@@ -1,4 +1,5 @@
 // ========= Copyright 2025-2026 @ Eigent.ai All Rights Reserved. =========
+// Portions Copyright 2026 Simon Ugorji. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -146,10 +147,14 @@ export async function ensureProjectLoaded(
   const project = projectStore.getProjectById(projectId);
   const needsRemoteHistoryHydration =
     project?.metadata?.remoteHistoryHydrationPending === true;
-  if (
-    projectStore.peekActiveChatStore(projectId) &&
-    !needsRemoteHistoryHydration
-  ) {
+  const existingStore = projectStore.peekActiveChatStore(projectId);
+  // an empty store left behind by a failed load must not hide the history
+  const storeHasMessages =
+    !!existingStore &&
+    Object.values(existingStore.getState().tasks).some(
+      (task) => (task?.messages?.length ?? 0) > 0
+    );
+  if (storeHasMessages && !needsRemoteHistoryHydration) {
     return;
   }
 
@@ -171,7 +176,9 @@ export async function ensureProjectLoaded(
         });
         return;
       }
-      projectStore.appendInitChatStore(projectId);
+      if (!existingStore) {
+        projectStore.appendInitChatStore(projectId);
+      }
       return;
     }
 

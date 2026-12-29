@@ -168,6 +168,14 @@ async def startup_event():
 
     await asyncio.to_thread(sweep_stale_browsers)
 
+    # restore folder bindings for conversations whose chat id drifted from
+    # their project id, so they show up in the folder's History again
+    from app.controller.chat_platform_controller import (
+        recover_orphan_folder_bindings,
+    )
+
+    await asyncio.to_thread(recover_orphan_folder_bindings)
+
     # Initialize EnvironmentHands from Brain deployment (full on local/cloud_vm, sandbox in Docker)
     from app.router_layer.hands_resolver import init_environment_hands
 
