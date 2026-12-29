@@ -68,19 +68,7 @@ enable toggle and delete, and adds a skill via zip upload. (A device symlink
 - Bundled examples: `resources/example-skills/` (frontend/design/authoring, shipped
   and auto-installed). `refactoring-ui` is the design-rules skill (`SKILL.md` +
   `references/diagnose.md`, `references/systems.md`, `references/techniques.md`, and
-  `assets/tokens.css`, MIT). `reverse-engineer-anything` (`SKILL.md` + six
-  `references/*.md`, MIT, vendored from github.com/morluto/rea) covers binaries,
-  Electron/JavaScript, Android and runtime evidence. It ships instructions only,
-  so its tools need REA's MCP server in `~/.undisclosed/mcp.json`
-  (`npx -y rea-agents@latest mcp`). That needs Node 22.23.4+, 24.22.1+ or
-  26.12.1+, and `npx` ignores the package's `engines` field, so an older Node
-  fails at startup instead of reporting why; the skill's setup section tells
-  the agent to check `node -v` first and offers `rea-agents@6.7.0` (Node 22.19+
-  / 24.11+) when the user cannot upgrade. It is bundled but **off by default**,
-  and each user enables it after registering that server through Connectors ->
-  Add custom -> Local. The skill's own setup section spells that out, because
-  `rea setup` has no target for this client. Without the server the skill's
-  recovery path falls back to the `npx` CLI. Extra skills (video/media/motion) are no longer vendored;
+  `assets/tokens.css`, MIT). Extra skills (video/media/motion) are no longer vendored;
   they live in their upstream GitHub projects and install on demand - see
   `docs/extra-skills.md`.
 - Packaging: the examples ship via electron-builder `extraResources` to

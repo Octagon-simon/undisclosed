@@ -70,6 +70,10 @@ extraResources:
   # scripts/fetch-iris.sh (macOS + Linux only; absent on Windows).
   - from: "../../resources/binaries"
     to: "binaries"
+    # rea is machine-local only: keep the local binary tree in the repo but never ship it.
+    filter:
+      - "**/*"
+      - "!rea/**"
 
 # asar disabled: Theia's plugin host + our agent backend serve files with
 # express.static (which can't read from inside an asar archive), and several
