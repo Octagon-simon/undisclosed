@@ -59,6 +59,7 @@ interface UpdaterBridge {
 interface UpdateButtonView {
   visible: boolean;
   label: string;
+  icon?: string;
   tooltip: string;
   disabled: boolean;
   status: string;
@@ -74,25 +75,29 @@ export class UndisclosedTitleBarContribution
   protected titleLabel: HTMLElement | undefined;
   protected updateButton: HTMLButtonElement | undefined;
   protected updaterState: UpdaterState | undefined;
+  protected userChecked = false;
 
   onStart(): void {
-    if (!this.isElectronMac()) {
+    if (!this.isElectronDesktop()) {
       return;
     }
     this.injectStyles();
-    this.createBar();
-    // Keep the strip in sync with the editor/folder title ("file - workspace").
-    this.windowTitleService.onDidChangeTitle((title) => {
-      if (this.titleLabel) {
-        this.titleLabel.textContent = title || this.fallbackTitle();
-        this.positionUpdateButton();
-      }
-    });
+    if (isOSX) {
+      this.createBar();
+      // Keep the strip in sync with the editor/folder title ("file - workspace").
+      this.windowTitleService.onDidChangeTitle((title) => {
+        if (this.titleLabel) {
+          this.titleLabel.textContent = title || this.fallbackTitle();
+        }
+      });
+    } else {
+      this.createPlatformButton();
+    }
     this.connectUpdater();
   }
 
-  protected isElectronMac(): boolean {
-    if (!isOSX || typeof window === 'undefined') {
+  protected isElectronDesktop(): boolean {
+    if (typeof window === 'undefined') {
       return false;
     }
     // Theia opens "secondary windows" (moved editors) as separate documents
@@ -129,39 +134,38 @@ export class UndisclosedTitleBarContribution
     label.className = 'undisclosed-titlebar-label';
     label.textContent = this.windowTitleService.title || this.fallbackTitle();
 
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'undisclosed-titlebar-update';
-    button.hidden = true;
-    button.addEventListener('click', () => this.onUpdateClick());
+    const button = this.createUpdateButton();
 
     const right = document.createElement('div');
     right.className = 'undisclosed-titlebar-spacer';
 
-    center.append(label, button);
-    bar.append(left, center, right);
+    center.append(label);
+    bar.append(left, center, right, button);
     document.body.appendChild(bar);
     document.documentElement.classList.add('undisclosed-custom-titlebar');
     this.titleLabel = label;
     this.updateButton = button;
     this.renderUpdater();
-    this.positionUpdateButton();
-    if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver(() => this.positionUpdateButton()).observe(label);
-    } else {
-      window.addEventListener('resize', () => this.positionUpdateButton());
-    }
   }
 
-  // keep the title centered and anchor the button just past the title text
-  protected positionUpdateButton(): void {
-    const bar = document.getElementById(TITLEBAR_ID);
-    const label = this.titleLabel;
-    if (!bar || !label) {
+  protected createUpdateButton(): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'undisclosed-update-button';
+    button.hidden = true;
+    button.addEventListener('click', () => this.onUpdateClick());
+    return button;
+  }
+
+  protected createPlatformButton(): void {
+    const topPanel = document.getElementById('theia-top-panel');
+    if (!topPanel) {
       return;
     }
-    const half = Math.round(label.getBoundingClientRect().width / 2);
-    bar.style.setProperty('--undisclosed-title-offset', `${half}px`);
+    const button = this.createUpdateButton();
+    topPanel.appendChild(button);
+    this.updateButton = button;
+    this.renderUpdater();
   }
 
   protected updaterBridge(): UpdaterBridge | undefined {
@@ -211,6 +215,7 @@ export class UndisclosedTitleBarContribution
       state.status !== 'downloading' &&
       state.status !== 'installing'
     ) {
+      this.userChecked = true;
       bridge.sendCommand('check');
     }
   }
@@ -223,10 +228,20 @@ export class UndisclosedTitleBarContribution
     const view = this.updateButtonView();
     button.hidden = !view.visible;
     button.disabled = view.disabled;
-    button.textContent = view.label;
     button.title = view.tooltip;
     button.setAttribute('aria-label', view.tooltip || view.label);
     button.dataset.status = view.status;
+    button.replaceChildren();
+    if (view.icon) {
+      const icon = document.createElement('span');
+      icon.className = `codicon ${view.icon}`;
+      icon.setAttribute('aria-hidden', 'true');
+      button.appendChild(icon);
+    }
+    const label = document.createElement('span');
+    label.className = 'undisclosed-update-label';
+    label.textContent = view.label;
+    button.appendChild(label);
   }
 
   protected updateButtonView(): UpdateButtonView {
@@ -293,16 +308,36 @@ export class UndisclosedTitleBarContribution
       case 'idle':
         return {
           visible: true,
-          label: 'Update',
+          label: 'Check for updates',
+          icon: 'codicon-refresh',
           tooltip: `You are on v${state.currentVersion}. Click to check for updates.`,
           disabled: false,
           status: 'idle',
         };
       case 'up-to-date':
+        if (!this.userChecked) {
+          return {
+            visible: true,
+            label: 'Check for updates',
+            icon: 'codicon-refresh',
+            tooltip: `You are on v${state.currentVersion}. Click to check for updates.`,
+            disabled: false,
+            status: 'idle',
+          };
+        }
+        return {
+          visible: true,
+          label: 'Up to date',
+          icon: 'codicon-check',
+          tooltip: `Undisclosed v${state.currentVersion} is up to date. Click to check again.`,
+          disabled: false,
+          status: 'up-to-date',
+        };
       default:
         return {
           visible: true,
           label: 'Up to date',
+          icon: 'codicon-check',
           tooltip: `Undisclosed v${state.currentVersion} is up to date. Click to check again.`,
           disabled: false,
           status: 'up-to-date',
@@ -379,15 +414,15 @@ export class UndisclosedTitleBarContribution
         text-overflow: ellipsis;
       }
 
-      #${TITLEBAR_ID} .undisclosed-titlebar-update {
+      .undisclosed-update-button {
         -webkit-app-region: no-drag;
         position: absolute;
-        top: 50%;
-        left: calc(50% + var(--undisclosed-title-offset, 0px) + 8px);
-        transform: translateY(-50%);
-        max-width: calc(50% - var(--undisclosed-title-offset, 0px) - 8px + var(--undisclosed-titlebar-side));
+        top: 4px;
+        right: 152px;
+        z-index: 1001;
         box-sizing: border-box;
-        height: 22px;
+        height: 24px;
+        max-width: calc(50% - 16px);
         padding: 0 10px;
         border-radius: 999px;
         border: 1px solid var(--theia-panel-border, rgba(128, 128, 128, 0.35));
@@ -396,41 +431,68 @@ export class UndisclosedTitleBarContribution
         font: inherit;
         font-size: var(--theia-ui-font-size0, 12px);
         line-height: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
         cursor: pointer;
       }
 
-      #${TITLEBAR_ID} .undisclosed-titlebar-update:hover:not(:disabled) {
+      .undisclosed-update-button[hidden] {
+        display: none;
+      }
+
+      .undisclosed-update-button .codicon {
+        flex: 0 0 auto;
+        font-size: 12px;
+      }
+
+      .undisclosed-update-button .undisclosed-update-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .undisclosed-update-button:hover:not(:disabled) {
         background: var(--theia-toolbar-hoverBackground, rgba(90, 93, 94, 0.31));
       }
 
-      #${TITLEBAR_ID} .undisclosed-titlebar-update:focus-visible {
+      .undisclosed-update-button:focus-visible {
         outline: 1px solid var(--theia-focusBorder, #007fd4);
         outline-offset: 1px;
       }
 
-      #${TITLEBAR_ID} .undisclosed-titlebar-update:disabled {
+      .undisclosed-update-button:disabled {
         opacity: 0.75;
         cursor: default;
       }
 
-      #${TITLEBAR_ID} .undisclosed-titlebar-update[data-status='available'],
-      #${TITLEBAR_ID} .undisclosed-titlebar-update[data-status='ready'] {
+      .undisclosed-update-button[data-status='available'],
+      .undisclosed-update-button[data-status='ready'] {
         border-color: transparent;
         background: var(--theia-button-background, #0e639c);
         color: var(--theia-button-foreground, #ffffff);
       }
 
-      #${TITLEBAR_ID} .undisclosed-titlebar-update[data-status='available']:hover,
-      #${TITLEBAR_ID} .undisclosed-titlebar-update[data-status='ready']:hover {
+      .undisclosed-update-button[data-status='available']:hover,
+      .undisclosed-update-button[data-status='ready']:hover {
         background: var(--theia-button-hoverBackground, #1177bb);
       }
 
-      #${TITLEBAR_ID} .undisclosed-titlebar-update[data-status='error'] {
+      .undisclosed-update-button[data-status='error'] {
         border-color: var(--theia-errorForeground, #f48771);
         color: var(--theia-errorForeground, #f48771);
+      }
+
+      html.undisclosed-custom-titlebar .undisclosed-update-button {
+        top: 50%;
+        right: 8px;
+        z-index: auto;
+        height: 22px;
+        transform: translateY(-50%);
       }
 
       /* Reserve the strip at the top of the shell so the activity bar + editor

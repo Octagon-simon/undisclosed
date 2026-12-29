@@ -378,8 +378,9 @@ Mac. Widen it per deployment with
   Acceptable for a dev tool; note it in release notes.
 - **Auto-update.** The packaged app reads the GitHub Release update feeds
   (`latest-mac.yml`, `latest.yml`, `latest-linux.yml`) and swaps itself in place
-  from the update button in the macOS title bar. macOS builds are ad-hoc signed,
-  so the swap happens after quit instead of going through Squirrel's signature
+  from the update button at the end of the title bar row (the custom strip on
+  macOS, Theia's custom title bar on Windows/Linux). macOS builds are ad-hoc
+  signed, so the swap happens after quit instead of going through Squirrel's signature
   check. See `packages/undisclosed-agent/src/electron-main/app-updater.ts`.
 - **First-run keys.** Models are configured in-app (BYOK); no keys need to ship.
 

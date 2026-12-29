@@ -29,7 +29,7 @@
           "security.workspace.trust.enabled": false,
           "workbench.startupEditor": "none",
           "files.enableTrash": false,
-          "window.titleBarStyle": "native",
+          "window.titleBarStyle": "custom",
           "window.menuBarVisibility": "classic",
           "terminal.integrated.profiles.osx": {
             "zsh": {
