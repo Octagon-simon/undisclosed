@@ -33,6 +33,7 @@ import {
 } from '@theia/core/lib/electron-main/electron-main-application';
 import * as cp from 'child_process';
 import { AgentAttentionContribution } from './agent-attention';
+import { AppUpdaterContribution } from './app-updater';
 import { MainAppBridgeContribution } from './main-app-bridge';
 
 /**
@@ -150,6 +151,9 @@ export default new ContainerModule((bind) => {
   // wherever the app is running.
   bind(ElectronMainApplicationContribution)
     .to(AgentAttentionContribution)
+    .inSingletonScope();
+  bind(ElectronMainApplicationContribution)
+    .to(AppUpdaterContribution)
     .inSingletonScope();
   if (resourcesPresent()) {
     bind(ElectronMainApplicationContribution)

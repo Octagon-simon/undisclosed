@@ -376,8 +376,11 @@ Mac. Widen it per deployment with
   (`UNDISCLOSED_CHROME_PATH` / `UNDISCLOSED_CDP_URL`). This affects install size.
 - **Size.** PyInstaller + CAMEL + (optional) Chromium is large (hundreds of MB).
   Acceptable for a dev tool; note it in release notes.
-- **Auto-update.** electron-builder supports `electron-updater` against GitHub
-  Releases if you want in-app updates later.
+- **Auto-update.** The packaged app reads the GitHub Release update feeds
+  (`latest-mac.yml`, `latest.yml`, `latest-linux.yml`) and swaps itself in place
+  from the update button in the macOS title bar. macOS builds are ad-hoc signed,
+  so the swap happens after quit instead of going through Squirrel's signature
+  check. See `packages/undisclosed-agent/src/electron-main/app-updater.ts`.
 - **First-run keys.** Models are configured in-app (BYOK); no keys need to ship.
 
 ---
