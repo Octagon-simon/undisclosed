@@ -44,7 +44,7 @@ interface AttentionNotification {
 
 interface AttentionElectron {
   app: {
-    isHidden(): boolean;
+    isHidden?(): boolean;
     focus(options?: { steal?: boolean }): void;
     on(event: 'browser-window-focus' | 'activate', handler: () => void): void;
     dock?: {
@@ -110,7 +110,7 @@ export class AgentAttentionContribution
       return;
     }
     // The user is looking at the app already; nothing to interrupt them with.
-    if (window.isFocused() && !electron.app.isHidden()) {
+    if (window.isFocused() && !electron.app.isHidden?.()) {
       return;
     }
     if (this.pending.has(request.id)) {
