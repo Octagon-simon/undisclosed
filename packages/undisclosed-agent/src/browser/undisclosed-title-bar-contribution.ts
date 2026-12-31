@@ -26,7 +26,18 @@
 // there is no OS chrome to replace.
 
 import { inject, injectable } from '@theia/core/shared/inversify';
-import { FrontendApplicationContribution } from '@theia/core/lib/browser';
+import {
+  CommonMenus,
+  FrontendApplication,
+  FrontendApplicationContribution,
+} from '@theia/core/lib/browser';
+import {
+  Command,
+  CommandContribution,
+  CommandRegistry,
+  MenuContribution,
+  MenuModelRegistry,
+} from '@theia/core/lib/common';
 import { isOSX } from '@theia/core/lib/common/os';
 import { WindowTitleService } from '@theia/core/lib/browser/window/window-title-service';
 import {
@@ -50,6 +61,11 @@ const TITLEBAR_HEIGHT = 36;
 const STATE_RETRIES = 4;
 const STATE_RETRY_MS = 500;
 
+const CHECK_FOR_UPDATES = Command.toDefaultLocalizedCommand({
+  id: 'undisclosed.checkForUpdates',
+  label: 'Check for Updates',
+});
+
 interface UpdaterBridge {
   getState(): Promise<UpdaterState>;
   sendCommand(command: UpdaterCommand): void;
@@ -67,7 +83,10 @@ interface UpdateButtonView {
 
 @injectable()
 export class UndisclosedTitleBarContribution
-  implements FrontendApplicationContribution
+  implements
+    FrontendApplicationContribution,
+    CommandContribution,
+    MenuContribution
 {
   @inject(WindowTitleService)
   protected readonly windowTitleService!: WindowTitleService;
@@ -77,7 +96,7 @@ export class UndisclosedTitleBarContribution
   protected updaterState: UpdaterState | undefined;
   protected userChecked = false;
 
-  onStart(): void {
+  onStart(app: FrontendApplication): void {
     if (!this.isElectronDesktop()) {
       return;
     }
@@ -91,7 +110,7 @@ export class UndisclosedTitleBarContribution
         }
       });
     } else {
-      this.createPlatformButton();
+      this.createPlatformButton(app.shell.topPanel.node);
     }
     this.connectUpdater();
   }
@@ -157,11 +176,7 @@ export class UndisclosedTitleBarContribution
     return button;
   }
 
-  protected createPlatformButton(): void {
-    const topPanel = document.getElementById('theia-top-panel');
-    if (!topPanel) {
-      return;
-    }
+  protected createPlatformButton(topPanel: HTMLElement): void {
     const button = this.createUpdateButton();
     topPanel.appendChild(button);
     this.updateButton = button;
@@ -200,20 +215,36 @@ export class UndisclosedTitleBarContribution
     this.renderUpdater();
   }
 
-  protected onUpdateClick(): void {
-    const bridge = this.updaterBridge();
-    const state = this.updaterState;
-    if (!bridge || !state) {
+  registerCommands(registry: CommandRegistry): void {
+    registry.registerCommand(CHECK_FOR_UPDATES, {
+      execute: () => this.onUpdateClick(),
+    });
+  }
+
+  registerMenus(menus: MenuModelRegistry): void {
+    if (!this.isElectronDesktop()) {
       return;
     }
-    if (state.status === 'available') {
+    menus.registerMenuAction(CommonMenus.HELP, {
+      commandId: CHECK_FOR_UPDATES.id,
+      order: '8',
+    });
+  }
+
+  protected onUpdateClick(): void {
+    const bridge = this.updaterBridge();
+    if (!bridge) {
+      return;
+    }
+    const state = this.updaterState;
+    if (state?.status === 'available') {
       bridge.sendCommand('download');
-    } else if (state.status === 'ready') {
+    } else if (state?.status === 'ready') {
       bridge.sendCommand('install');
     } else if (
-      state.status !== 'checking' &&
-      state.status !== 'downloading' &&
-      state.status !== 'installing'
+      state?.status !== 'checking' &&
+      state?.status !== 'downloading' &&
+      state?.status !== 'installing'
     ) {
       this.userChecked = true;
       bridge.sendCommand('check');

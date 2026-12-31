@@ -128,6 +128,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
   bind(FrontendApplicationContribution).toService(
     UndisclosedTitleBarContribution
   );
+  bind(CommandContribution).toService(UndisclosedTitleBarContribution);
+  bind(MenuContribution).toService(UndisclosedTitleBarContribution);
 
   // Extra git commands (Undo Last Commit, unstage/discard all) + AI commit
   // message button in the Source Control toolbar.
